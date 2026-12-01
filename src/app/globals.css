@@ -1,0 +1,52 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --color-ink: #1c1917;
+  --color-brand: #1f4d3a;
+  --color-brand-dark: #173a2c;
+}
+
+:root {
+  color-scheme: light;
+}
+
+body {
+  @apply bg-stone-50 text-ink;
+}
+
+@layer components {
+  .card {
+    @apply rounded-xl border border-stone-200 bg-white;
+  }
+  .btn {
+    @apply inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-lg border border-stone-300 bg-white px-4 text-sm font-medium text-ink hover:bg-stone-100 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-primary {
+    @apply border-brand bg-brand text-white hover:bg-brand-dark;
+  }
+  .btn-small {
+    @apply min-h-8 px-3 text-xs;
+  }
+  .input {
+    @apply min-h-10 w-full rounded-lg border border-stone-300 bg-white px-3 text-base text-ink sm:text-sm;
+  }
+  textarea.input {
+    @apply py-2 font-mono;
+  }
+  .label {
+    @apply mb-1 block text-sm font-medium text-stone-700;
+  }
+  .hint {
+    @apply mt-1 text-xs text-stone-500;
+  }
+  .th {
+    @apply px-3 py-2 text-left text-xs font-medium whitespace-nowrap text-stone-500;
+  }
+  .td {
+    @apply px-3 py-2.5 text-sm whitespace-nowrap;
+  }
+  .num {
+    @apply text-right tabular-nums;
+  }
+}

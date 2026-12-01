@@ -1,0 +1,85 @@
+import { eq } from "drizzle-orm";
+import type { Db } from "@/db";
+import { movements, products } from "@/db/schema";
+import { addDays, isIsoDate } from "./dates";
+import { buildResolver, getSettings, recordOrder, setSetting } from "./inventory";
+
+/**
+ * The private starting data: stock counts, unit costs and past sales.
+ * Kept out of the code repository and loaded once through Settings.
+ */
+export type StartingData = {
+  /** The day the stock counts were true. */
+  asOf: string;
+  opening: { sku: string; qty: number }[];
+  costs?: { sku: string; unitCostCents: number }[];
+  history?: { channel: "shopify" | "retail"; ref: string; customer?: string; date: string; lines: { sku: string; qty: number }[] }[];
+};
+
+export type ImportResult = { opening: number; costs: number; orders: number; skippedOrders: number };
+
+export function parseStartingData(json: string): StartingData {
+  let data: StartingData;
+  try {
+    data = JSON.parse(json);
+  } catch {
+    throw new Error("That file is not valid JSON");
+  }
+  if (!data || !isIsoDate(data.asOf) || !Array.isArray(data.opening)) {
+    throw new Error('The file needs an "asOf" date and an "opening" list');
+  }
+  return data;
+}
+
+/** Loads starting data. Opening stock is only set for products that have no ledger entries yet. */
+export async function importStartingData(db: Db, data: StartingData): Promise<ImportResult> {
+  const all = await db.select().from(products);
+  const bySku = new Map(all.map((p) => [p.sku, p]));
+  const unknown = [...data.opening, ...(data.costs ?? []), ...(data.history ?? []).flatMap((o) => o.lines)]
+    .map((r) => r.sku)
+    .filter((sku) => !bySku.has(sku));
+  if (unknown.length > 0) throw new Error(`Unknown SKUs in file: ${[...new Set(unknown)].join(", ")}`);
+
+  const result: ImportResult = { opening: 0, costs: 0, orders: 0, skippedOrders: 0 };
+  const hasLedger = new Set((await db.selectDistinct({ id: movements.productId }).from(movements)).map((r) => r.id));
+
+  for (const row of data.opening) {
+    const product = bySku.get(row.sku)!;
+    if (hasLedger.has(product.id) || row.qty === 0) continue;
+    await db.insert(movements).values({
+      productId: product.id,
+      qty: row.qty,
+      type: "opening",
+      occurredOn: data.asOf,
+      note: "Opening stock",
+    });
+    result.opening += 1;
+  }
+
+  for (const row of data.costs ?? []) {
+    await db.update(products).set({ unitCostCents: row.unitCostCents }).where(eq(products.sku, row.sku));
+    result.costs += 1;
+  }
+
+  // From the day after the count, orders reduce stock. Never move an existing start date.
+  if ((await getSettings(db)).trackingStart === null) await setSetting(db, "trackingStart", addDays(data.asOf, 1));
+
+  const resolve = await buildResolver(db);
+  for (const order of data.history ?? []) {
+    const added = await recordOrder(
+      db,
+      {
+        channel: order.channel,
+        ref: order.ref,
+        customer: order.customer,
+        orderedOn: order.date,
+        lines: order.lines.map((l) => ({ title: l.sku, qty: l.qty })),
+        deductStock: false,
+      },
+      resolve,
+    );
+    if (added) result.orders += 1;
+    else result.skippedOrders += 1;
+  }
+  return result;
+}
