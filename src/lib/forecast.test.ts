@@ -3,7 +3,7 @@ import { DEFAULT_SETTINGS, forecastSku, summarizeGroup, type Sale } from "./fore
 import { addDays } from "./dates";
 
 const TODAY = "2026-12-01";
-const settings = { ...DEFAULT_SETTINGS, leadTimeDays: 100, targetCoverDays: 100 };
+const settings = { ...DEFAULT_SETTINGS, leadTimeDays: 100, targetCoverDays: 100, growthRate: 0 };
 
 /** One unit sold every `everyDays` days across the past year. */
 function steadySales(everyDays: number): Sale[] {
@@ -68,6 +68,14 @@ describe("forecastSku", () => {
   it("rounds the suggestion up to whole cartons", () => {
     const f = forecastSku({ onHand: 30, sales: steadySales(5), packSize: 4 }, settings, TODAY);
     expect(f.suggestedQty).toBe(12);
+  });
+
+  it("plans for growth by scaling the sales rate up", () => {
+    const growing = forecastSku({ onHand: 30, sales: steadySales(5) }, { ...settings, growthRate: 0.5 }, TODAY);
+    expect(growing.dailyRate).toBeCloseTo(0.3, 2);
+    // 73 sales a year is a hair over 0.2 a day, so the rounded figures land just past the round numbers.
+    expect(growing.coverDays).toBe(99);
+    expect(growing.suggestedQty).toBe(31);
   });
 
   it("reports an item with nothing on hand as out", () => {

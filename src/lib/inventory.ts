@@ -26,7 +26,17 @@ export async function seedCatalog(db: Db): Promise<void> {
         sort: i,
       })),
     )
-    .onConflictDoNothing();
+    // The catalogue file owns these fields; costs and anything entered in the app are left alone.
+    .onConflictDoUpdate({
+      target: products.sku,
+      set: {
+        name: sql`excluded.name`,
+        family: sql`excluded.family`,
+        supplierGroup: sql`excluded.supplier_group`,
+        packSize: sql`excluded.pack_size`,
+        sort: sql`excluded.sort`,
+      },
+    });
 
   const idBySku = new Map((await db.select().from(products)).map((p) => [p.sku, p.id]));
   await db
@@ -38,7 +48,12 @@ export async function seedCatalog(db: Db): Promise<void> {
         return { key: aliasKey(a.label), label: a.label, productId, multiplier: a.multiplier ?? 1, source: a.source };
       }),
     )
-    .onConflictDoNothing();
+    // Catalogue aliases follow the file; ones taught through the app ("manual") are never overwritten.
+    .onConflictDoUpdate({
+      target: aliases.key,
+      set: { productId: sql`excluded.product_id`, multiplier: sql`excluded.multiplier` },
+      setWhere: sql`${aliases.source} <> 'manual'`,
+    });
 }
 
 // ---------------------------------------------------------------- settings
@@ -49,7 +64,7 @@ export type AppSettings = ForecastSettings & {
   shopifyLastSync: string | null;
 };
 
-const NUMERIC_KEYS = ["leadTimeDays", "targetCoverDays", "containerUnits", "orderNowShare"] as const;
+const NUMERIC_KEYS = ["leadTimeDays", "targetCoverDays", "containerUnits", "orderNowShare", "growthRate"] as const;
 
 export async function getSettings(db: Db): Promise<AppSettings> {
   const stored = new Map((await db.select().from(settings)).map((r) => [r.key, r.value]));

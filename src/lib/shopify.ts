@@ -15,7 +15,7 @@ export type ShopifyOrder = {
   createdAt: string;
   cancelledAt: string | null;
   test: boolean;
-  lineItems: { nodes: { title: string; variantTitle: string | null; currentQuantity: number }[] };
+  lineItems: { nodes: { title: string; variantTitle: string | null; sku: string | null; currentQuantity: number }[] };
 };
 
 export type SyncResult = { fetched: number; added: number; cancelled: number };
@@ -46,7 +46,7 @@ const ORDERS_QUERY = `
     orders(first: 100, after: $after, query: $query, sortKey: CREATED_AT) {
       nodes {
         name createdAt cancelledAt test
-        lineItems(first: 50) { nodes { title variantTitle currentQuantity } }
+        lineItems(first: 50) { nodes { title variantTitle sku currentQuantity } }
       }
       pageInfo { hasNextPage endCursor }
     }
@@ -103,7 +103,11 @@ export async function ingestShopifyOrders(db: Db, fetched: ShopifyOrder[], today
         ref: order.name,
         orderedOn,
         // Units refunded or removed from the order no longer count as sold.
-        lines: order.lineItems.nodes.map((l) => ({ title: shopifyLabel(l.title, l.variantTitle), qty: l.currentQuantity })),
+        // The variant SKU is the reliable match; titles cover variants that have none.
+        lines: order.lineItems.nodes.map((l) => ({
+          title: l.sku && resolve(l.sku).known ? l.sku : shopifyLabel(l.title, l.variantTitle),
+          qty: l.currentQuantity,
+        })),
         deductStock: trackingStart === null || orderedOn >= trackingStart,
       },
       resolve,

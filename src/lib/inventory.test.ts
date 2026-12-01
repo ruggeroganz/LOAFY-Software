@@ -46,7 +46,8 @@ describe("catalogue", () => {
     expect(resolve("LOAFY ORIGIANL Q").productId).toBe(elementQueen);
     expect(resolve("lf-e-q").productId).toBe(elementQueen);
     expect(resolve("LOAFY Element™ - Original Hybrid | Queen").productId).toBe(elementQueen);
-    expect(resolve("LF-P-4S")).toMatchObject({ productId: await productId(db, "LF-P-S"), multiplier: 4 });
+    expect(resolve("LF-P-4S")).toMatchObject({ productId: await productId(db, "LF-P-S"), multiplier: 1 });
+    expect(resolve("LF-P-S-X2")).toMatchObject({ productId: await productId(db, "LF-P-S"), multiplier: 2 });
     expect(resolve("LF-P-K").productId).toBe(await productId(db, "LF-P-K"));
     expect(resolve("LOAFY Hat")).toMatchObject({ known: true, productId: null });
     expect(resolve("Mystery item").known).toBe(false);
@@ -106,12 +107,12 @@ describe("orders", () => {
 });
 
 describe("Shopify sync", () => {
-  const shopifyOrder = (name: string, createdAt: string, items: [string, string | null, number][], cancelledAt: string | null = null): ShopifyOrder => ({
+  const shopifyOrder = (name: string, createdAt: string, items: [string, string | null, number, string?][], cancelledAt: string | null = null): ShopifyOrder => ({
     name,
     createdAt,
     cancelledAt,
     test: false,
-    lineItems: { nodes: items.map(([title, variantTitle, currentQuantity]) => ({ title, variantTitle, currentQuantity })) },
+    lineItems: { nodes: items.map(([title, variantTitle, currentQuantity, sku]) => ({ title, variantTitle, currentQuantity, sku: sku ?? null })) },
   });
 
   it("deducts new orders, keeps older ones as history, and is safe to repeat", async () => {
@@ -119,7 +120,7 @@ describe("Shopify sync", () => {
       shopifyOrder("#1", "2026-11-11T19:46:20Z", [["LOAFY LUXE™ - Premium Hybrid", "Queen / Medium-Plush", 1]]),
       shopifyOrder("#2", "2026-12-02T19:00:00Z", [
         ["LOAFY LUXE™ - Premium Hybrid", "Queen / Medium-Plush", 1],
-        ["The LOAFY Pillow™ Pair (Mattress Perk)", "Standard", 1],
+        ["The LOAFY Pillow™ Pair (Mattress Perk)", "Standard", 1, "LF-P-S-X2"],
         ["LOAFY Hat", null, 1],
       ]),
     ];
@@ -127,6 +128,12 @@ describe("Shopify sync", () => {
     expect(await ingestShopifyOrders(db, batch, "2026-12-02")).toMatchObject({ added: 0 });
     expect(await stock("LF-L-Q-A")).toBe(7);
     expect(await stock("LF-P-S")).toBe(950);
+    expect(await getUnmappedTitles(db)).toEqual([]);
+  });
+
+  it("trusts the variant SKU over the title", async () => {
+    await ingestShopifyOrders(db, [shopifyOrder("#9", "2026-12-02T19:00:00Z", [["Renamed product", "Whatever", 1, "LF-E-Q"]])], "2026-12-02");
+    expect(await stock("LF-E-Q")).toBe(23);
     expect(await getUnmappedTitles(db)).toEqual([]);
   });
 
@@ -186,8 +193,8 @@ describe("warehouse reconcile", () => {
     ]);
   });
 
-  it("adds up codes for the same product, converts cartons, and lists only real differences", async () => {
-    const report = parseCountReport("LOAFY ORIGIANL Q 14\nLOAFY ELEMENT TM (Q) 10\nLF-L-Q-A 7\nLF-P-4S 238\nWIDGET 3");
+  it("adds up codes for the same product and lists only real differences", async () => {
+    const report = parseCountReport("LOAFY ORIGIANL Q 14\nLOAFY ELEMENT TM (Q) 10\nLF-L-Q-A 7\nLF-P-4S 952\nWIDGET 3");
     const result = await compareCounts(db, report);
     expect(result.matched).toBe(2);
     expect(result.differences).toEqual([

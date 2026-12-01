@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { getDb } from "@/db";
 import { PageHeader, RunOut, StatusChip } from "@/components/ui";
+import { SUPPLIER_GROUPS } from "@/lib/catalog";
 import { addDays, formatDate, localDate } from "@/lib/dates";
 import { summarizeGroup, type ForecastSettings, type GroupSummary } from "@/lib/forecast";
 import { getOverview, type OverviewRow } from "@/lib/inventory";
@@ -107,7 +108,7 @@ export default async function StockPage() {
   return (
     <>
       <PageHeader title="Stock">
-        Stock on hand at Acumen and when each item runs out at its current sales rate. An order placed today lands around{" "}
+        Stock on hand at Acumen and when each item runs out at its recent sales rate{settings.growthRate > 0 && <>, plus {Math.round(settings.growthRate * 100)}% expected growth</>}. An order placed today lands around{" "}
         {formatDate(landing)}.
       </PageHeader>
 
@@ -118,9 +119,10 @@ export default async function StockPage() {
         </div>
       )}
 
-      <div className="mb-6 grid gap-3 sm:grid-cols-2">
-        <VerdictCard name="Mattress supplier" unit="mattresses" summary={summarizeGroup(group("mattress"), settings)} settings={settings} landing={landing} />
-        <VerdictCard name="Pillow supplier" unit="pillows" summary={summarizeGroup(group("pillow"), settings)} settings={settings} landing={landing} />
+      <div className="mb-6 grid gap-3 md:grid-cols-3">
+        {SUPPLIER_GROUPS.map((g) => (
+          <VerdictCard key={g.key} name={g.name} unit={g.unit} summary={summarizeGroup(group(g.key), settings)} settings={settings} landing={landing} />
+        ))}
       </div>
 
       <div className="space-y-4">

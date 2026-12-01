@@ -9,6 +9,8 @@ export type ForecastSettings = {
   containerUnits: number;
   /** Share of sales that must be at risk before a dedicated order is recommended. */
   orderNowShare: number;
+  /** Expected sales growth over the coming year, as a fraction: 0.2 plans for 20% more than history. */
+  growthRate: number;
 };
 
 export const DEFAULT_SETTINGS: ForecastSettings = {
@@ -16,6 +18,7 @@ export const DEFAULT_SETTINGS: ForecastSettings = {
   targetCoverDays: 105,
   containerUnits: 375,
   orderNowShare: 0.4,
+  growthRate: 0.2,
 };
 
 const HISTORY_DAYS = 365;
@@ -40,7 +43,7 @@ export type SkuForecast = {
   incoming: number;
   units90: number;
   units365: number;
-  /** Expected sales per day, weighted toward the last 90 days. */
+  /** Expected sales per day: weighted toward the last 90 days, then scaled up for growth. */
   dailyRate: number;
   /** Days until on-hand plus incoming stock is gone; null when nothing is selling. */
   coverDays: number | null;
@@ -71,7 +74,8 @@ export function forecastSku(
     return { ...base, dailyRate: 0, coverDays: null, runOutDate: null, orderByDate: null, status: "slow", suggestedQty: 0 };
   }
 
-  const dailyRate = RECENT_WEIGHT * (units90 / RECENT_DAYS) + (1 - RECENT_WEIGHT) * (units365 / HISTORY_DAYS);
+  const historical = RECENT_WEIGHT * (units90 / RECENT_DAYS) + (1 - RECENT_WEIGHT) * (units365 / HISTORY_DAYS);
+  const dailyRate = historical * (1 + settings.growthRate);
   const available = Math.max(0, input.onHand + incoming);
   const coverDays = Math.floor(available / dailyRate);
 

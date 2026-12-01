@@ -3,7 +3,13 @@
  * Contains no stock counts, costs or customer data: those are loaded separately.
  */
 
-export type SupplierGroup = "mattress" | "pillow" | "other";
+export type SupplierGroup = "mattress" | "pillow" | "sleepkit" | "other";
+
+export const SUPPLIER_GROUPS: { key: Exclude<SupplierGroup, "other">; name: string; unit: string }[] = [
+  { key: "mattress", name: "Mattress supplier", unit: "mattresses" },
+  { key: "pillow", name: "Pillow supplier", unit: "pillows" },
+  { key: "sleepkit", name: "Sleep Kit supplier", unit: "kits" },
+];
 
 export type CatalogProduct = {
   sku: string;
@@ -72,8 +78,8 @@ export const CATALOG: CatalogProduct[] = [
   { sku: "LF-P-S", name: "LOAFY Pillow Standard", family: "Pillow", size: "Standard", supplierGroup: "pillow", packSize: 4 },
   { sku: "LF-P-K", name: "LOAFY Pillow King", family: "Pillow", size: "King", supplierGroup: "pillow", packSize: 4 },
   { sku: "LF-C", name: "Cloud Pillow", family: "Pillow", supplierGroup: "pillow", reorder: false },
-  { sku: "LF-SK-Q", name: "Sleep Kit Queen", family: "Sleep Kit", size: "Queen", supplierGroup: "other" },
-  { sku: "LF-SK-K", name: "Sleep Kit King", family: "Sleep Kit", size: "King", supplierGroup: "other" },
+  { sku: "LF-SK-Q", name: "Sleep Kit Queen", family: "Sleep Kit", size: "Queen", supplierGroup: "sleepkit" },
+  { sku: "LF-SK-K", name: "Sleep Kit King", family: "Sleep Kit", size: "King", supplierGroup: "sleepkit" },
   { sku: "LF-E-SAMPLE", name: "Element Sample", family: "Other", supplierGroup: "other", reorder: false },
   { sku: "LF-L-SAMPLE", name: "Luxe Sample", family: "Other", supplierGroup: "other", reorder: false },
   { sku: "LF-BANNER", name: "Roll-up Banner", family: "Other", supplierGroup: "other", reorder: false },
@@ -124,8 +130,9 @@ export const ALIASES: CatalogAlias[] = [
   warehouse("LOAFY FOAM FULL", "LF-PF-F"),
   warehouse("LOAFY FOAM Q", "LF-PF-Q"),
   warehouse("LOAFY FOAM K", "LF-PF-K"),
-  warehouse("LF-P-4S", "LF-P-S", 4),
-  warehouse("LF-P-4K", "LF-P-K", 4),
+  // Acumen's pillow codes say "4" but their counts are single pillows.
+  warehouse("LF-P-4S", "LF-P-S"),
+  warehouse("LF-P-4K", "LF-P-K"),
   warehouse("ROLL UP BANNER", "LF-BANNER"),
 
   // Old spreadsheet codes. LF-P-K is not listed: it meant both PureFoam King and
@@ -135,7 +142,11 @@ export const ALIASES: CatalogAlias[] = [
   { label: "LF-P-F", sku: "LF-PF-F", source: "legacy" },
   { label: "LF-P-Q", sku: "LF-PF-Q", source: "legacy" },
 
-  // Shopify product and variant titles.
+  // Shopify SKUs for the two-pillow listings.
+  { label: "LF-P-S-X2", sku: "LF-P-S", multiplier: 2, source: "shopify" },
+  { label: "LF-P-K-X2", sku: "LF-P-K", multiplier: 2, source: "shopify" },
+
+  // Shopify product and variant titles, for orders placed before variants had SKUs.
   ...SIZES.map(([code, size]) => shopify(ELEMENT_SHOPIFY, size, `LF-E-${code}`)),
   ...SIZES.flatMap(([code, size]) =>
     FIRMNESS.map(([f, firmness]) => shopify(LUXE_SHOPIFY, `${size} / ${firmness}`, `LF-L-${code}-${f}`)),
