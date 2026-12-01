@@ -41,14 +41,16 @@ export function inboxHooks(db: Db): InboxHooks {
     async onPayment(payment, match) {
       if (match.outcome === "unmatched") return notify(db, "E-transfer not matched", match.reason);
       let squareNote = "";
-      if (match.squareOrderId && squareReady()) {
+      for (const invoice of match.invoices) {
+        if (!invoice.squareOrderId || !squareReady()) continue;
         try {
-          await recordExternalPayment(match.squareOrderId, payment.amountCents);
+          await recordExternalPayment(invoice.squareOrderId, invoice.totalCents);
         } catch {
           squareNote = " Square could not be updated: mark it paid there too.";
         }
       }
-      await notify(db, "Invoice paid", `Invoice ${match.invoiceNumber ?? ""} was paid by e-transfer and is marked paid.${squareNote}`, match.orderId);
+      const numbers = match.invoices.map((i) => i.invoiceNumber).filter(Boolean).join(" and ");
+      await notify(db, "Invoice paid", `${match.invoices.length === 1 ? "Invoice" : "Invoices"} ${numbers} paid by e-transfer and marked paid.${squareNote}`, match.invoices[0].orderId);
     },
   };
 }

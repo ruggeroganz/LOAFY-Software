@@ -181,40 +181,73 @@ describe("reading an order from a message", () => {
 });
 
 describe("e-transfer payments", () => {
-  const notice = (amount: string, sender: string) => ({ id: `p-${amount}-${sender}`, from: "notify@payments.interac.ca", fromName: "INTERAC", to: ["support@loafy.example"], subject: `INTERAC e-Transfer: ${sender} sent you money.`, text: `Hi LOAFY,\n\nYou've received $${amount} from ${sender} and it has been automatically deposited.` });
+  /** The wording of a real Interac deposit notice, with the details changed. */
+  const notice = (amount: string, sender: string, message = "") => ({
+    id: `p-${amount}-${sender}-${message}`,
+    from: "notify@payments.interac.ca",
+    fromName: sender,
+    to: ["support@loafy.example"],
+    subject: `Interac e-Transfer: You've received $${amount} from ${sender} and it has been automatically deposited.`,
+    text: `Hi EXAMPLE MATTRESS CORPORA\nTION,\nFunds Deposited!\n$${amount}\nYour funds have been automatically deposited into your account at Example Bank.\n\nTransfer Details\nMessage:\n${message}\nDate:\nOct 30, 2026\nReference Number:\nCA1Bc2De3Fg4\nSent From:\nEXAMPLE STO\nRE INC.\nAmount:\n$${amount} (CAD)`,
+  });
   let db: Db;
   const invoice = async (ref: string, customer: string, totalCents: number) =>
     recordOrder(db, { channel: "retail", ref, customer, orderedOn: "2026-11-20", lines: [], deductStock: false, invoice: { number: ref, totalCents, squareOrderId: `SQ-${ref}` } }, await buildResolver(db));
-  const paid = async () => (await db.select().from(orders)).filter((o) => o.paidOn).map((o) => o.ref);
+  const paid = async () => (await db.select().from(orders)).filter((o) => o.paidOn).map((o) => o.ref).sort();
   beforeEach(async () => {
     db = await testDb();
   });
 
-  it("reads the amount and sender from a deposit notice, and ignores other mail", () => {
-    expect(parseEtransfer(notice("1,947.98", "EXAMPLE STORE INC"))).toEqual({ amountCents: 194798, sender: "EXAMPLE STORE INC" });
+  it("reads the amount, sender and any invoice numbers from a deposit notice", () => {
+    expect(parseEtransfer(notice("304.76", "EXAMPLE STORE INC.", "invoice 0100111 0100222 balance"))).toEqual({ amountCents: 30476, sender: "EXAMPLE STORE INC.", invoiceNumbers: ["0100111", "0100222"] });
+    expect(parseEtransfer(notice("1,947.98", "EXAMPLE STORE INC."))).toEqual({ amountCents: 194798, sender: "EXAMPLE STORE INC.", invoiceNumbers: [] });
+  });
+
+  it("does not take the reference number or the date for an invoice number", () => {
+    expect(parseEtransfer(notice("50.00", "X CO", "thanks"))!.invoiceNumbers).toEqual([]);
+  });
+
+  it("ignores mail that is not a deposit notice from Interac", () => {
     expect(parseEtransfer({ ...notice("50.00", "X"), from: "someone@gmail.com" })).toBeNull();
-    expect(parseEtransfer({ from: "notify@payments.interac.ca", subject: "INTERAC e-Transfer: You sent money", text: "You sent $50.00 to Bob." })).toBeNull();
+    expect(parseEtransfer({ from: "notify@payments.interac.ca", subject: "Interac e-Transfer: You sent money", text: "You sent $50.00 to Bob." })).toBeNull();
+    expect(parseEtransfer({ from: "notify@payments.interac.ca", subject: "Interac e-Transfer: X sent you money", text: "X sent you $50.00. Deposit your money." })).toBeNull();
   });
 
   it("marks the one invoice with that exact total as paid", async () => {
     await invoice("0100801", "Example Store", 94798);
     await invoice("0100802", "Other Shop", 50000);
-    const result = await applyEtransfer(db, { amountCents: 94798, sender: "EXAMPLE STORE INC" }, "2026-12-03");
-    expect(result).toMatchObject({ outcome: "paid", invoiceNumber: "0100801", squareOrderId: "SQ-0100801" });
+    const result = await applyEtransfer(db, { amountCents: 94798, sender: "EXAMPLE STORE INC", invoiceNumbers: [] }, "2026-12-03");
+    expect(result).toEqual({ outcome: "paid", invoices: [expect.objectContaining({ invoiceNumber: "0100801", squareOrderId: "SQ-0100801", totalCents: 94798 })] });
     expect(await paid()).toEqual(["0100801"]);
+  });
+
+  it("pays several named invoices with one transfer when they add up", async () => {
+    await invoice("0100746", "Example Store", 20000);
+    await invoice("0100739", "Example Store", 10476);
+    await invoice("0100700", "Example Store", 30476);
+    const result = await applyEtransfer(db, { amountCents: 30476, sender: "EXAMPLE STORE INC.", invoiceNumbers: ["0100746", "0100739"] }, "2026-12-03");
+    expect(result.outcome).toBe("paid");
+    expect(await paid()).toEqual(["0100739", "0100746"]);
+  });
+
+  it("marks nothing when named invoices do not add up to the amount (a part payment)", async () => {
+    await invoice("0100746", "Example Store", 50000);
+    const result = await applyEtransfer(db, { amountCents: 30476, sender: "EXAMPLE STORE INC.", invoiceNumbers: ["0100746", "0100739"] }, "2026-12-03");
+    expect(result).toEqual({ outcome: "unmatched", reason: "An e-transfer of $304.76 from EXAMPLE STORE INC. mentions invoice 0100746, which is $500.00. The amounts differ, so nothing was marked paid." });
+    expect(await paid()).toEqual([]);
   });
 
   it("uses the sender's name when two invoices share a total", async () => {
     await invoice("0100803", "Example Store", 41475);
     await invoice("0100804", "Other Shop", 41475);
-    expect(await applyEtransfer(db, { amountCents: 41475, sender: "OTHER SHOP LTD." }, "2026-12-03")).toMatchObject({ outcome: "paid", invoiceNumber: "0100804" });
+    expect(await applyEtransfer(db, { amountCents: 41475, sender: "OTHER SHOP LTD.", invoiceNumbers: [] }, "2026-12-03")).toMatchObject({ outcome: "paid", invoices: [{ invoiceNumber: "0100804" }] });
   });
 
   it("marks nothing when the amount matches no invoice, or the sender cannot decide between two", async () => {
     await invoice("0100805", "Example Store", 41475);
     await invoice("0100806", "Other Shop", 41475);
-    expect((await applyEtransfer(db, { amountCents: 100, sender: "Example Store" }, "2026-12-03")).outcome).toBe("unmatched");
-    const tie = await applyEtransfer(db, { amountCents: 41475, sender: "J SMITH" }, "2026-12-03");
+    expect((await applyEtransfer(db, { amountCents: 100, sender: "Example Store", invoiceNumbers: [] }, "2026-12-03")).outcome).toBe("unmatched");
+    const tie = await applyEtransfer(db, { amountCents: 41475, sender: "J SMITH", invoiceNumbers: [] }, "2026-12-03");
     expect(tie).toEqual({ outcome: "unmatched", reason: "An e-transfer of $414.75 from J SMITH arrived, and 2 unpaid invoices are for that amount (0100805, 0100806). Mark the right one paid." });
     expect(await paid()).toEqual([]);
   });
@@ -223,7 +256,7 @@ describe("e-transfer payments", () => {
     await invoice("0100807", "Example Store", 94798);
     const seen: string[] = [];
     const hooks = { onNewOrder: async () => {}, onPayment: async (_p: unknown, m: { outcome: string }) => void seen.push(m.outcome) };
-    const emails = async () => [notice("947.98", "EXAMPLE STORE INC")];
+    const emails = async () => [notice("947.98", "EXAMPLE STORE INC.")];
     const never: typeof readOrder = async () => { throw new Error("reader must not be called"); };
     expect(await processInbox(db, "2026-12-03", hooks, emails, never)).toEqual({ checked: 1, drafted: 0, payments: 1 });
     await processInbox(db, "2026-12-03", hooks, emails, never);

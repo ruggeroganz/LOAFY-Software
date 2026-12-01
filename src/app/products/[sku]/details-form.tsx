@@ -4,7 +4,7 @@ import { saveProductDetails } from "@/app/actions";
 import { Notice } from "@/components/ui";
 import { useFormAction } from "@/components/use-form-action";
 
-type Values = { id: number; packSize: number; costUsdCents: number | null; unitCostCents: number | null; wholesaleCents: number | null; maxLabelCents: number | null; weightLb: number | null; lengthIn: number | null; widthIn: number | null; heightIn: number | null };
+type Values = { id: number; packSize: number; costUsdCents: number | null; unitCostCents: number | null; wholesaleCents: number | null; maxLabelCents: number | null; maxLabelSingleCents: number | null; cbm: number | null; weightLb: number | null; lengthIn: number | null; widthIn: number | null; heightIn: number | null };
 
 export function DetailsForm({ product, defaultLimit }: { product: Values; defaultLimit: string }) {
   const [result, onSubmit, pending] = useFormAction(saveProductDetails);
@@ -24,6 +24,8 @@ export function DetailsForm({ product, defaultLimit }: { product: Values; defaul
         {number("unitCost", "Landed cost ($)", dollars(product.unitCostCents), "0.01")}
         {number("wholesale", "Wholesale price ($)", dollars(product.wholesaleCents), "0.01")}
         {number("maxLabel", "Label limit ($)", dollars(product.maxLabelCents), "0.01")}
+        {product.packSize > 1 && number("maxLabelSingle", "Label limit, 1 unit ($)", dollars(product.maxLabelSingleCents), "0.01")}
+        {number("cbm", "Container space (m³)", product.cbm, "0.001")}
         {number("weightLb", "Box weight (lb)", product.weightLb)}
         {number("lengthIn", "Length (in)", product.lengthIn)}
         {number("widthIn", "Width (in)", product.widthIn)}

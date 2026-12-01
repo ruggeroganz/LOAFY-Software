@@ -3,11 +3,11 @@ import { notFound } from "next/navigation";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { inbound, products, purchaseOrders } from "@/db/schema";
-import { deletePurchaseOrder, receivePurchaseOrder } from "@/app/actions";
+import { deletePurchaseOrder, receivePurchaseOrder, togglePurchaseOrderMilestone } from "@/app/actions";
 import { PageHeader } from "@/components/ui";
 import { SUPPLIER_GROUPS } from "@/lib/catalog";
-import { formatDate, localDate } from "@/lib/dates";
-import { unitCbm } from "@/lib/container";
+import { addDays, formatDate, localDate } from "@/lib/dates";
+import { SUPPLIER_STAGES, supplierTimeline, unitCbm } from "@/lib/container";
 import { getOverview } from "@/lib/inventory";
 import { Planner } from "./planner";
 
@@ -21,17 +21,54 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
 
   if (po.status !== "draft") {
     const rows = await db.select({ qty: inbound.qty, receivedOn: inbound.receivedOn, sku: products.sku, name: products.name }).from(inbound).innerJoin(products, eq(products.id, inbound.productId)).where(eq(inbound.poId, id));
+    const received = po.status === "received";
+    const today = localDate();
+    const stages = supplierTimeline({ orderedOn: po.orderedOn ?? po.createdOn, shippedOn: po.shippedOn, eta: po.eta, received }, today, addDays);
+    const reached = stages.filter((stage) => stage.reached).length;
+    const goodsUsd = [...(JSON.parse(po.lines) as { qty: number; costUsd?: number }[]), ...(JSON.parse(po.plLines) as { qty: number; costUsd: number }[])].reduce((sum, l) => sum + l.qty * (l.costUsd ?? 0), 0);
+    const usd = (value: number) => new Intl.NumberFormat("en-CA", { style: "currency", currency: "USD", currencyDisplay: "code" }).format(value);
+    const milestone = (key: "depositPaidOn" | "shippedOn" | "balancePaidOn", todo: string, doneLabel: string) => (
+      <form action={togglePurchaseOrderMilestone} className="flex items-center justify-between gap-3 py-2">
+        <input type="hidden" name="id" value={po.id} />
+        <input type="hidden" name="milestone" value={key} />
+        <span className="text-sm">{po[key] ? `${doneLabel} ${formatDate(po[key]!)}` : todo}</span>
+        <button className="btn btn-small">{po[key] ? "Undo" : "Mark done"}</button>
+      </form>
+    );
     return (
       <div className="mx-auto max-w-3xl">
         {back}
         <PageHeader title={po.title}>
-          {po.status === "received" ? "Received." : `Ordered ${po.orderedOn ? formatDate(po.orderedOn) : ""}${po.eta ? `, expected ${formatDate(po.eta)}` : ""}.`}
-          {po.anchorUnits > 0 && ` Shared with ${po.anchorCustomer ?? "a private-label customer"} (${po.anchorUnits} units).`} {po.note}
+          {po.anchorUnits > 0 && `Shared with ${po.anchorCustomer ?? "a private-label customer"} (${po.anchorUnits} units). `}
+          {po.note}
         </PageHeader>
+
+        <section className="card mb-4 p-4">
+          <h2 className="text-sm font-semibold">{received ? "Arrived" : `Expected ${formatDate(stages[3].date)}`}</h2>
+          <ol className="mt-4 grid grid-cols-4" aria-label="Order progress">
+            {stages.map((stage, i) => (
+              <li key={stage.key} className="relative text-center" aria-current={i === reached - 1 ? "step" : undefined}>
+                {i > 0 && <span className={`absolute top-2 right-1/2 -z-0 h-0.5 w-full ${stage.reached ? "bg-brand" : "bg-stone-200"}`} />}
+                <span className={`relative z-[1] mx-auto block size-4 rounded-full border-2 ${stage.reached ? "border-brand bg-brand" : "border-stone-300 bg-white"}`} />
+                <span className={`mt-2 block text-xs ${stage.reached ? "font-semibold" : "text-stone-500"}`}>{stage.label}</span>
+                <span className="block text-[11px] text-stone-500">{stage.estimated && !stage.reached ? "about " : ""}{formatDate(stage.date).replace(/, \d{4}$/, "")}</span>
+              </li>
+            ))}
+          </ol>
+          {!received && <p className="mt-3 text-xs text-stone-500">Usual pace: goods ready about {SUPPLIER_STAGES.readyAfterDays} days after ordering, shipped {SUPPLIER_STAGES.shipsAfterReadyDays} days later, then about {SUPPLIER_STAGES.transitDays} days in transit.</p>}
+        </section>
+
+        <section className="card mb-4 divide-y divide-stone-100 px-4 py-2">
+          {goodsUsd > 0 && <p className="py-2 text-sm text-stone-600">Goods total {usd(goodsUsd)}: {usd(goodsUsd * SUPPLIER_STAGES.depositShare)} deposit ({SUPPLIER_STAGES.depositShare * 100}%) on ordering, {usd(goodsUsd * (1 - SUPPLIER_STAGES.depositShare))} balance.</p>}
+          {milestone("depositPaidOn", "Deposit not paid yet", "Deposit paid")}
+          {milestone("shippedOn", "Not shipped yet", "Shipped")}
+          {milestone("balancePaidOn", "Balance not paid yet", "Balance paid")}
+        </section>
+
         <ul className="card mb-4 divide-y divide-stone-100">
           {rows.map((r) => <li key={r.sku} className="flex justify-between p-3 text-sm"><span>{r.name} <span className="text-stone-500">({r.sku})</span></span><span className="font-medium tabular-nums">{r.qty}</span></li>)}
         </ul>
-        {po.status === "ordered" && <form action={receivePurchaseOrder}><input type="hidden" name="id" value={po.id} /><button className="btn btn-primary">It has all arrived: add to stock</button></form>}
+        {received ? <p className="text-sm text-stone-600">Received and added to stock.</p> : <form action={receivePurchaseOrder}><input type="hidden" name="id" value={po.id} /><button className="btn btn-primary">It has all arrived: add to stock</button></form>}
       </div>
     );
   }
@@ -49,6 +86,7 @@ export default async function PurchaseOrderPage({ params }: { params: Promise<{ 
       suggested: r.forecast.suggestedQty,
       cbm: unitCbm(r.product),
       costUsd: (r.product.costUsdCents ?? 0) / 100,
+      dutyPercent: r.product.dutyPercent,
     }));
   const savedCost = new Map(saved.map((l) => [l.productId, l.costUsd]));
   return (

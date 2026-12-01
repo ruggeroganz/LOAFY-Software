@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import type { Db } from "@/db";
 import { orders, products, purchaseOrders } from "@/db/schema";
 import { askBusiness, businessSnapshot } from "./connect/ask";
-import { monthlyFinance, privateLabelDeals, salesByCustomer, unpaidInvoices } from "./finance";
+import { monthlyFinance, privateLabelDeals, salesByCustomer, taxCollected, unpaidInvoices } from "./finance";
 import { buildResolver, cancelOrder, recordOrder, type NewOrder } from "./inventory";
 import { testDb } from "./testing";
 
@@ -69,6 +69,20 @@ describe("customers, receivables and deals", () => {
   it("works out each private-label deal from its supplier order", async () => {
     await db.insert(purchaseOrders).values({ supplierGroup: "mattress", title: "Spring container", anchorCustomer: "Big Buyer", status: "ordered", fxRate: 1.4, createdOn: "2026-12-01", plLines: JSON.stringify([{ name: "Queen", qty: 200, cbm: 0.22, weightKg: 30, costUsd: 100, sellCad: 190 }]) });
     expect(await privateLabelDeals(db)).toEqual([expect.objectContaining({ customer: "Big Buyer", units: 200, revenueCad: 38000, costCad: 28000, profitCad: 10000 })]);
+  });
+});
+
+describe("taxCollected", () => {
+  it("adds up tax per month by name, newest first, leaving out cancelled orders", async () => {
+    await add({ ref: "#1", channel: "shopify", orderedOn: "2026-11-03", tax: { cents: 12000, detail: { GST: 5000, PST: 7000 } } });
+    await add({ ref: "Sq 1", orderedOn: "2026-11-20", tax: { cents: 4514, detail: { GST: 4514 } } });
+    await add({ ref: "#2", channel: "shopify", orderedOn: "2026-10-09", tax: { cents: 29380 } });
+    await cancelOrder(db, await add({ ref: "#3", channel: "shopify", orderedOn: "2026-11-21", tax: { cents: 99999, detail: { GST: 99999 } } }), "2026-11-22");
+    await add({ ref: "old", orderedOn: "2026-01-01", tax: { cents: 500, detail: { GST: 500 } } });
+    expect(await taxCollected(db, "2026-10")).toEqual([
+      { month: "2026-11", total: 16514, byName: { GST: 9514, PST: 7000 } },
+      { month: "2026-10", total: 29380, byName: { "Sales tax": 29380 } },
+    ]);
   });
 });
 

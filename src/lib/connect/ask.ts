@@ -3,7 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { Db } from "@/db";
 import { SUPPLIER_GROUPS } from "../catalog";
 import { addDays } from "../dates";
-import { monthlyFinance, privateLabelDeals, salesByCustomer, unpaidInvoices } from "../finance";
+import { monthlyFinance, privateLabelDeals, salesByCustomer, taxCollected, unpaidInvoices } from "../finance";
 import { summarizeGroup } from "../forecast";
 import { getOverview } from "../inventory";
 
@@ -13,7 +13,8 @@ const dollars = (cents: number) => (cents / 100).toFixed(2);
 export async function businessSnapshot(db: Db, today: string): Promise<string> {
   const thisMonth = today.slice(0, 7);
   const start = `${Number(thisMonth.slice(0, 4)) - 2}-${thisMonth.slice(5)}`;
-  const [{ rows, settings }, months, customers12, customersAll, unpaid, deals] = await Promise.all([
+  const [taxes, { rows, settings }, months, customers12, customersAll, unpaid, deals] = await Promise.all([
+    taxCollected(db, start),
     getOverview(db, today),
     monthlyFinance(db, start, thisMonth),
     salesByCustomer(db, addDays(today, -365)),
@@ -42,6 +43,10 @@ export async function businessSnapshot(db: Db, today: string): Promise<string> {
       months.map((m) => [m.month, dollars(m.shopify), dollars(m.retail), dollars(m.privateLabel), dollars(m.other), dollars(m.shippingBilled), dollars(m.productCost), dollars(m.labelCost), dollars(m.grossProfit), m.orders, m.incomplete].join(" | ")),
     ),
     "Finance notes: sales are before tax. Gross profit covers LOAFY's own products only (Shopify and retailers): sales plus shipping billed, less landed product cost and label cost. It excludes private-label sales, overheads, marketing and warehouse fees. Product cost for past orders uses the landed cost on record when the order was loaded. Label cost is only known for orders fulfilled through this app, so profit for earlier months is overstated by the labels paid then. The current month is incomplete.",
+    table(
+      "SALES TAX COLLECTED (month | total | breakdown). This is tax charged to customers and held for the government; credits for GST paid on imports and expenses are not tracked, so the amount actually owed is usually lower.",
+      taxes.map((t) => [t.month, dollars(t.total), Object.entries(t.byName).map(([name, cents]) => `${name} ${dollars(cents)}`).join(", ")].join(" | ")),
+    ),
     table("SALES BY CUSTOMER, LAST 12 MONTHS (customer | type | sales | orders)", customers12.map((c) => [c.customer, c.channel, dollars(c.revenue), c.orders].join(" | "))),
     table("SALES BY CUSTOMER, ALL TIME ON RECORD (customer | type | sales | orders)", customersAll.map((c) => [c.customer, c.channel, dollars(c.revenue), c.orders].join(" | "))),
     table("UNPAID INVOICES (invoice | customer | total incl. tax | invoice date)", unpaid.map((u) => [u.invoiceNumber, u.customer ?? "", u.totalCents === null ? "unknown" : dollars(u.totalCents), u.orderedOn].join(" | "))),

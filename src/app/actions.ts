@@ -9,7 +9,7 @@ import { inbound, orders, products, purchaseOrders, pushSubscriptions, retailers
 import { SESSION_COOKIE, sessionToken } from "@/lib/auth";
 import { SUPPLIER_GROUPS } from "@/lib/catalog";
 import { askBusiness, businessSnapshot, type Turn } from "@/lib/connect/ask";
-import { blendedUnitCost, CONTAINERS, planContainer, unitCbm, type PrivateLabelLine } from "@/lib/container";
+import { blendedUnitCost, CONTAINERS, planContainer, SUPPLIER_STAGES, unitCbm, type PrivateLabelLine } from "@/lib/container";
 import { readerConfigured } from "@/lib/connect/read-order";
 import { addDays, isIsoDate, localDate } from "@/lib/dates";
 import { completeStepManually, runFulfilment } from "@/lib/fulfil";
@@ -399,6 +399,8 @@ export async function saveProductDetails(_: Result, form: FormData): Promise<Res
       costUsdCents: dollars(text(form, "costUsd")),
       unitCostCents: dollars(text(form, "unitCost")),
       maxLabelCents: dollars(text(form, "maxLabel")),
+      maxLabelSingleCents: dollars(text(form, "maxLabelSingle")),
+      cbm: Number(text(form, "cbm")) > 0 ? Number(text(form, "cbm")) : null,
       weightLb: size("weightLb"),
       lengthIn: size("lengthIn"),
       widthIn: size("widthIn"),
@@ -467,7 +469,6 @@ export async function createPurchaseOrder(form: FormData): Promise<void> {
       title: `${supplier.name} order, ${today}`,
       lines: JSON.stringify(lines),
       createdOn: today,
-      eta: addDays(today, settings.leadTimeDays),
       capacityCbm: CONTAINERS[1].cbm,
       fxRate: settings.fxRate,
       dutyPercent: duty,
@@ -521,8 +522,10 @@ export async function savePurchaseOrder(_: Result, form: FormData): Promise<Resu
 
   if (text(form, "intent") === "place") {
     if (lines.length === 0) return fail("Add at least one LOAFY item before placing the order.");
-    await db.insert(inbound).values(lines.map((l) => ({ productId: l.productId, qty: l.qty, eta: eta || null, note: title, poId: id })));
-    await db.update(purchaseOrders).set({ status: "ordered", orderedOn: localDate() }).where(eq(purchaseOrders.id, id));
+    // Without a stated arrival date, use the usual pace: ready, shipped, then in transit.
+    const arrival = eta || addDays(localDate(), SUPPLIER_STAGES.readyAfterDays + SUPPLIER_STAGES.shipsAfterReadyDays + SUPPLIER_STAGES.transitDays);
+    await db.insert(inbound).values(lines.map((l) => ({ productId: l.productId, qty: l.qty, eta: arrival, note: title, poId: id })));
+    await db.update(purchaseOrders).set({ status: "ordered", orderedOn: localDate(), eta: eta || null }).where(eq(purchaseOrders.id, id));
     await stockChanged();
     return done("Marked as ordered. These units now count as incoming stock.");
   }
@@ -541,7 +544,7 @@ export async function receivePurchaseOrder(form: FormData): Promise<void> {
 
   const all = new Map((await db.select().from(products)).map((p) => [p.id, p]));
   const stock = await stockByProduct(db);
-  const own = (JSON.parse(po.lines) as { productId: number; qty: number; costUsd: number }[]).map((l) => ({ ...l, cbm: unitCbm(all.get(l.productId)) }));
+  const own = (JSON.parse(po.lines) as { productId: number; qty: number; costUsd: number }[]).map((l) => ({ ...l, cbm: unitCbm(all.get(l.productId)), dutyPercent: all.get(l.productId)?.dutyPercent }));
   const plan = planContainer({ own, privateLabel: [], capacityCbm: 0, fxRate: po.fxRate ?? 1, dutyPercent: po.dutyPercent ?? 0, gstPercent: 0, freightCad: po.freightCents / 100, otherCad: po.otherCents / 100 });
   for (const line of own) {
     const product = all.get(line.productId);
@@ -558,6 +561,25 @@ export async function receivePurchaseOrder(form: FormData): Promise<void> {
   }
   await db.update(purchaseOrders).set({ status: "received" }).where(eq(purchaseOrders.id, id));
   await stockChanged();
+}
+
+/** Records a milestone on a placed supplier order (or clears it if pressed again). */
+export async function togglePurchaseOrderMilestone(form: FormData): Promise<void> {
+  const id = wholeNumber(text(form, "id"));
+  const which = text(form, "milestone");
+  if (id === null || (which !== "depositPaidOn" && which !== "balancePaidOn" && which !== "shippedOn")) return;
+  const db = getDb();
+  const [po] = await db.select().from(purchaseOrders).where(eq(purchaseOrders.id, id));
+  if (!po || po.status === "draft") return;
+  const today = localDate();
+  await db.update(purchaseOrders).set({ [which]: po[which] ? null : today }).where(eq(purchaseOrders.id, id));
+  // Once it has shipped, incoming stock is expected a transit time later unless an arrival date was given.
+  if (which === "shippedOn" && !po.eta) {
+    const shipped = po.shippedOn ? null : today;
+    const arrival = addDays(shipped ?? addDays(po.orderedOn ?? today, SUPPLIER_STAGES.readyAfterDays + SUPPLIER_STAGES.shipsAfterReadyDays), SUPPLIER_STAGES.transitDays);
+    await db.update(inbound).set({ eta: arrival }).where(and(eq(inbound.poId, id), isNull(inbound.receivedOn)));
+  }
+  revalidatePath("/", "layout");
 }
 
 export async function deletePurchaseOrder(form: FormData): Promise<void> {

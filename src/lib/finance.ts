@@ -91,3 +91,20 @@ export async function privateLabelDeals(db: Db): Promise<Deal[]> {
     })
     .filter((d) => d.units > 0);
 }
+
+export type MonthTax = { month: string; total: number; byName: Record<string, number> };
+
+/** Sales tax collected per month, by tax name, newest first. This is money held for the government. */
+export async function taxCollected(db: Db, fromMonth: string): Promise<MonthTax[]> {
+  const months = new Map<string, MonthTax>();
+  for (const order of await db.select().from(orders).where(eq(orders.cancelled, false))) {
+    const month = order.orderedOn.slice(0, 7);
+    if (month < fromMonth || !order.taxCents) continue;
+    const row = months.get(month) ?? { month, total: 0, byName: {} };
+    row.total += order.taxCents;
+    const detail = (order.taxDetail ? JSON.parse(order.taxDetail) : { "Sales tax": order.taxCents }) as Record<string, number>;
+    for (const [name, cents] of Object.entries(detail)) row.byName[name] = (row.byName[name] ?? 0) + cents;
+    months.set(month, row);
+  }
+  return [...months.values()].sort((a, b) => b.month.localeCompare(a.month));
+}

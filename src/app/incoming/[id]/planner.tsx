@@ -6,7 +6,7 @@ import { Notice } from "@/components/ui";
 import { useFormAction } from "@/components/use-form-action";
 import { CONTAINERS, planContainer, type PrivateLabelLine } from "@/lib/container";
 
-export type PlannerItem = { productId: number; sku: string; name: string; onHand: number; runsOut: string; suggested: number; cbm: number | null; costUsd: number };
+export type PlannerItem = { productId: number; sku: string; name: string; onHand: number; runsOut: string; suggested: number; cbm: number | null; costUsd: number; dutyPercent: number | null };
 type Po = { id: number; title: string; anchorCustomer: string | null; capacityCbm: number; fxRate: number; dutyPercent: number; freight: number; other: number; eta: string | null; note: string | null };
 
 const cad = (value: number) => new Intl.NumberFormat("en-CA", { style: "currency", currency: "CAD" }).format(value);
@@ -25,7 +25,7 @@ export function Planner({ po, items, initialQty, initialCost, initialPl, gstPerc
   const [other, setOther] = useState(po.other);
   const [title, setTitle] = useState(po.title);
 
-  const own = items.filter((i) => (qty[i.productId] ?? 0) > 0).map((i) => ({ productId: i.productId, qty: qty[i.productId], costUsd: cost[i.productId] ?? 0, cbm: i.cbm }));
+  const own = items.filter((i) => (qty[i.productId] ?? 0) > 0).map((i) => ({ productId: i.productId, qty: qty[i.productId], costUsd: cost[i.productId] ?? 0, cbm: i.cbm, dutyPercent: i.dutyPercent }));
   const plan = planContainer({ own, privateLabel: pl, capacityCbm: capacity, fxRate: fx, dutyPercent: duty, gstPercent, freightCad: freight, otherCad: other });
   const landed = new Map(plan.landed.map((l) => [l.productId, l.unitCad]));
   const plWeight = pl.reduce((sum, l) => sum + l.qty * l.weightKg, 0);
@@ -147,11 +147,11 @@ export function Planner({ po, items, initialQty, initialCost, initialPl, gstPerc
         <h2 className="text-sm font-semibold">3. Costs on LOAFY&apos;s goods</h2>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {field("fxRate", "C$ per US$", fx, setFx, "0.0001")}
-          {field("dutyPercent", "Duty (%)", duty, setDuty, "0.1")}
+          {field("dutyPercent", "Duty (%), default", duty, setDuty, "0.1")}
           {field("freight", "Freight LOAFY pays (C$)", freight, setFreight, "0.01")}
           {field("other", "Other costs (C$)", other, setOther, "0.01")}
         </div>
-        <p className="hint">Enter 0 for freight when the customer&apos;s order covers the container. Freight is spread across LOAFY&apos;s items by the space each takes.</p>
+        <p className="hint">Items with their own duty rate use it; the default covers the rest. Enter 0 for freight when the customer&apos;s order covers the container. Freight is spread across LOAFY&apos;s items by the space each takes.</p>
         <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-4">
           <div><dt className="text-xs text-stone-500">Goods</dt><dd className="font-medium tabular-nums">{cad(plan.ownProductCad)}</dd></div>
           <div><dt className="text-xs text-stone-500">Duty</dt><dd className="font-medium tabular-nums">{cad(plan.ownDutyCad)}</dd></div>
@@ -172,7 +172,7 @@ export function Planner({ po, items, initialQty, initialCost, initialPl, gstPerc
         <button name="intent" value="save" className="btn" disabled={pending}>Save draft</button>
         <button name="intent" value="place" className="btn btn-primary" disabled={pending}>I have placed this order</button>
       </div>
-      <p className="hint">When the order arrives and you add it to stock, each item&apos;s landed cost is updated from these figures.</p>
+      <p className="hint">Suppliers usually ask for 30% of the goods on ordering. When the order arrives and you add it to stock, each item&apos;s landed cost is updated from these figures.</p>
       <Notice result={result} />
     </form>
   );

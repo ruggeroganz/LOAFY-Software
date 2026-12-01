@@ -5,12 +5,14 @@ import { inbound, products, purchaseOrders } from "@/db/schema";
 import { createPurchaseOrder, receiveInboundAction, removeInboundAction } from "@/app/actions";
 import { SUPPLIER_GROUPS } from "@/lib/catalog";
 import { PageHeader } from "@/components/ui";
-import { formatDate } from "@/lib/dates";
+import { supplierTimeline } from "@/lib/container";
+import { addDays, formatDate, localDate } from "@/lib/dates";
 import { AddInboundForm } from "./add-form";
 
 export const metadata = { title: "Incoming" };
 
 export default async function IncomingPage() {
+  const today = localDate();
   const pos = await getDb().select().from(purchaseOrders).orderBy(desc(purchaseOrders.id)).limit(20);
   const open = await getDb()
     .select({ id: inbound.id, qty: inbound.qty, eta: inbound.eta, note: inbound.note, sku: products.sku, name: products.name })
@@ -33,7 +35,7 @@ export default async function IncomingPage() {
               <li key={po.id}>
                 <Link href={`/incoming/${po.id}`} className="flex flex-wrap justify-between gap-2 py-2 text-sm hover:underline">
                   <span className="font-medium">{po.title}</span>
-                  <span className="text-stone-500">{po.status === "draft" ? "Draft" : po.status === "ordered" ? `Ordered${po.eta ? `, expected ${formatDate(po.eta)}` : ""}` : "Received"}</span>
+                  <span className="text-stone-500">{po.status === "draft" ? "Draft" : po.status === "ordered" ? `${po.shippedOn ? "Shipped" : "Ordered"}, expected ${formatDate(supplierTimeline({ orderedOn: po.orderedOn ?? po.createdOn, shippedOn: po.shippedOn, eta: po.eta, received: false }, today, addDays)[3].date)}` : "Received"}</span>
                 </Link>
               </li>
             ))}

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { getDb } from "@/db";
 import { PageHeader } from "@/components/ui";
 import { addDays, formatDate, localDate } from "@/lib/dates";
-import { monthlyFinance, privateLabelDeals, salesByCustomer, unpaidInvoices, type MonthFinance } from "@/lib/finance";
+import { monthlyFinance, privateLabelDeals, salesByCustomer, taxCollected, unpaidInvoices, type MonthFinance } from "@/lib/finance";
 import { getOverview } from "@/lib/inventory";
 import { money } from "@/lib/orders";
 
@@ -33,7 +33,8 @@ export default async function FinancePage() {
   const thisMonth = today.slice(0, 7);
   const [y, m] = thisMonth.split("-").map(Number);
   const from = m === 12 ? `${y}-01` : `${y - 1}-${String(m + 1).padStart(2, "0")}`;
-  const [months, customers, unpaid, deals, { rows }] = await Promise.all([
+  const [taxes, months, customers, unpaid, deals, { rows }] = await Promise.all([
+    taxCollected(db, from),
     monthlyFinance(db, from, thisMonth),
     salesByCustomer(db, addDays(today, -365)),
     unpaidInvoices(db),
@@ -44,6 +45,9 @@ export default async function FinancePage() {
   const ownSales = year.shopify + year.retail;
   const stockValue = rows.reduce((total, r) => total + r.forecast.onHand * (r.product.unitCostCents ?? 0), 0);
   const owed = unpaid.reduce((total, u) => total + (u.totalCents ?? 0), 0);
+  const taxNames = [...new Set(taxes.flatMap((t) => Object.keys(t.byName)))].sort();
+  const lastMonth = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
+  const taxFor = (month: string) => taxes.find((t) => t.month === month)?.total ?? 0;
   const peak = Math.max(1, ...months.map((row) => row.shopify + row.retail));
 
   return (
@@ -98,6 +102,29 @@ export default async function FinancePage() {
         <p className="border-t border-stone-100 p-3 text-xs text-stone-500">
           Gross profit is own sales plus shipping billed, less landed product cost and label cost. It leaves out private-label deals, warehouse fees, marketing and other overheads.
           Label cost is only known for orders fulfilled through this app, so earlier months are overstated by the labels paid then. * marks months with orders missing a sale amount or cost.
+        </p>
+      </section>
+
+      <section className="card mb-4 overflow-hidden">
+        <h2 className="border-b border-stone-200 px-3 py-2.5 text-sm font-semibold">Sales tax to set aside</h2>
+        <div className="grid grid-cols-2 gap-4 p-4">
+          <div><p className="text-xs text-stone-500">Collected in {monthName(lastMonth)}</p><p className="text-2xl font-semibold tabular-nums">{money(taxFor(lastMonth))}</p></div>
+          <div><p className="text-xs text-stone-500">{monthName(thisMonth)} so far</p><p className="text-2xl font-semibold tabular-nums">{money(taxFor(thisMonth))}</p></div>
+        </div>
+        <div className="overflow-x-auto border-t border-stone-100">
+          <table className="w-full">
+            <thead><tr className="border-b border-stone-100"><th className="th">Month</th>{taxNames.map((name) => <th key={name} className="th num">{name}</th>)}<th className="th num">Total collected</th></tr></thead>
+            <tbody className="divide-y divide-stone-100">
+              {taxes.map((t) => (
+                <tr key={t.month}><td className="td">{monthName(t.month)}</td>{taxNames.map((name) => <td key={name} className="td num text-stone-600">{t.byName[name] ? money(t.byName[name]) : ""}</td>)}<td className="td num font-medium">{money(t.total)}</td></tr>
+              ))}
+              {taxes.length === 0 && <tr><td className="td text-stone-500" colSpan={taxNames.length + 2}>No tax recorded yet.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        <p className="border-t border-stone-100 p-3 text-xs text-stone-500">
+          This is tax you charged customers and hold for the government, so it is not yours to spend. What you actually remit is usually less, because GST you paid on imports and expenses comes off;
+          those credits are not tracked here. Shopify orders loaded before the app was connected show as &quot;Sales tax&quot; until Shopify is connected, which splits them into GST, PST and HST.
         </p>
       </section>
 

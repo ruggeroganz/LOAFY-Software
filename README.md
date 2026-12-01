@@ -40,6 +40,9 @@ database and are loaded from a private file that is never committed (`data/priva
   the landed cost into each item's unit cost.
 
 **Money**
+- **Supplier order tracker.** Ordered, goods ready, shipped, arrives, with the 30% deposit and balance,
+  re-timed when the real ship date is recorded.
+- **Sales tax.** Tax collected per month by name (GST, PST, HST), as the amount to set aside.
 - **Finance.** Sales by channel, shipping billed, product and label cost and gross profit per month;
   unpaid invoices; sales by customer; private-label deals. Each order keeps the product cost it had
   when recorded.
@@ -55,7 +58,7 @@ None of the connectors in `src/lib/connect/` has been run against its live servi
 | Shopify (orders in, tracking out) | Written against the Admin API schema; not run with live credentials |
 | Square invoices | Request shapes mirror existing invoices; not run with live credentials |
 | Microsoft 365 or Gmail (send, read) | Not run with live credentials |
-| E-transfer notices | Tested on a made-up notice; the wording of real ones from your bank still needs checking |
+| E-transfer notices | Tested on the wording of a real deposit notice; the sending address (`notify@payments.interac.ca`) is assumed |
 | Square: marking an invoice paid | **Unverified** that Square accepts an outside payment against an invoice this way |
 | Order reader and Ask (Claude) | Not run with live credentials |
 | Web push | Not delivered to a real device yet |

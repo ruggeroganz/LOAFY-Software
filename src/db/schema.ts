@@ -29,6 +29,12 @@ export const products = sqliteTable("products", {
   heightIn: integer("height_in"),
   /** Most a label for one box of this item may cost before a person must decide. Null = the default limit. */
   maxLabelCents: integer("max_label_cents"),
+  /** Label limit for a box holding a single unit, for items that ship several to a carton. */
+  maxLabelSingleCents: integer("max_label_single_cents"),
+  /** Container space one unit takes, in cubic metres. Falls back to the box size when not set. */
+  cbm: real(),
+  /** Import duty on this item, as a percentage of its purchase price. Null uses the supplier's default. */
+  dutyPercent: real("duty_percent"),
 });
 
 export const retailers = sqliteTable("retailers", {
@@ -105,6 +111,9 @@ export const orders = sqliteTable(
     shippingRevenueCents: integer("shipping_revenue_cents"),
     /** Landed cost of the goods sold, fixed when the order was recorded. */
     costCents: integer("cost_cents"),
+    /** Sales tax collected on this order, and its breakdown as JSON, e.g. {"GST": 4514, "PST": 6320}. */
+    taxCents: integer("tax_cents"),
+    taxDetail: text("tax_detail"),
   },
   (t) => [uniqueIndex("orders_channel_ref").on(t.channel, t.ref), index("orders_status").on(t.status)],
 );
@@ -183,6 +192,9 @@ export const purchaseOrders = sqliteTable("purchase_orders", {
   /** Freight and other import costs LOAFY pays on its own goods, in CAD cents. */
   freightCents: integer("freight_cents").notNull().default(0),
   otherCents: integer("other_cents").notNull().default(0),
+  depositPaidOn: text("deposit_paid_on"),
+  balancePaidOn: text("balance_paid_on"),
+  shippedOn: text("shipped_on"),
   createdOn: text("created_on").notNull(),
   orderedOn: text("ordered_on"),
 });

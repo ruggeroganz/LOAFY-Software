@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import type { Db } from "@/db";
 import { orders, products, retailers } from "@/db/schema";
-import { completeStepManually, runFulfilment, type Booked, type InvoiceRequest, type Rate, type Services } from "./fulfil";
+import { completeStepManually, labelLimitCents, runFulfilment, type Booked, type InvoiceRequest, type Rate, type Services } from "./fulfil";
 import { buildResolver, cancelOrder, recordOrder, setSetting, stockByProduct } from "./inventory";
 import { shippingCharge } from "./orders";
 import { productId, testDb } from "./testing";
@@ -92,6 +92,14 @@ describe("approving a retailer order", () => {
     expect(notices).toEqual([]);
   });
 
+  it("records the GST charged on the invoice, on items and shipping", async () => {
+    const id = await newOrder("retail", "PO 6014", [["LF-L-Q-A", 1]]);
+    await runFulfilment(db, id, services({ invoicer: { create: async () => ({ id: "INV2", number: "0100801", url: null }) } }), TODAY);
+    const saved = await order(id);
+    const expected = Math.round((60000 + saved.shippingChargeCents!) * 0.05);
+    expect(saved).toMatchObject({ taxCents: expected, taxDetail: JSON.stringify({ GST: expected }), invoiceTotalCents: 60000 + saved.shippingChargeCents! + expected });
+  });
+
   it("sends the invoice instead of drafting it once that is switched on", async () => {
     await setSetting(db, "invoiceMode", "send");
     await runFulfilment(db, await newOrder("retail", "PO 1", [["LF-E-Q", 2]]), services(), TODAY);
@@ -138,6 +146,15 @@ describe("the label price limit", () => {
     const over = await newOrder("retail", "PO 5", [["LF-E-Q", 2], ["LF-P-S", 8]]);
     await runFulfilment(db, over, services(), TODAY);
     expect((await order(over)).status).toBe("attention");
+  });
+});
+
+describe("label limit for part-filled cartons", () => {
+  it("allows less for one pillow than for a full carton of four", async () => {
+    await db.update(products).set({ maxLabelCents: 3000, maxLabelSingleCents: 2000 }).where(eq(products.sku, "LF-P-S"));
+    const [pillow] = await db.select().from(products).where(eq(products.sku, "LF-P-S"));
+    const limit = (qty: number) => labelLimitCents([{ qty, product: pillow }], { defaultMaxLabelCents: 10000 });
+    expect([1, 2, 3, 4, 5, 8].map(limit)).toEqual([2000, 2333, 2667, 3000, 5000, 6000]);
   });
 });
 

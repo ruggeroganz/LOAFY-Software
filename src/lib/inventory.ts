@@ -245,6 +245,8 @@ export type NewOrder = {
   /** Product sales before tax and shipping, when known. Retailer orders default to wholesale prices. */
   revenueCents?: number | null;
   shippingRevenueCents?: number | null;
+  /** Sales tax collected, with its breakdown by tax name, in cents. */
+  tax?: { cents: number; detail?: Record<string, number> } | null;
   invoice?: { id?: string | null; number?: string | null; totalCents?: number | null; paidOn?: string | null; squareOrderId?: string | null };
 };
 
@@ -276,6 +278,8 @@ export async function recordOrder(db: Db, order: NewOrder, resolve: (label: stri
         revenueCents: order.revenueCents ?? atWholesale,
         shippingRevenueCents: order.shippingRevenueCents ?? null,
         costCents: stocked.length > 0 ? costCents : null,
+        taxCents: order.tax?.cents ?? null,
+        taxDetail: order.tax ? JSON.stringify(order.tax.detail ?? { "Sales tax": order.tax.cents }) : null,
         invoiceId: order.invoice?.id ?? null,
         invoiceNumber: order.invoice?.number ?? null,
         invoiceTotalCents: order.invoice?.totalCents ?? null,

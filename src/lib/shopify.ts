@@ -1,6 +1,6 @@
 import type { Db } from "@/db";
 import { orders } from "@/db/schema";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { shopifyLabel } from "./catalog";
 import { addDays, localDate } from "./dates";
 import type { Services } from "./fulfil";
@@ -32,10 +32,21 @@ export type ShopifyOrder = {
   } | null;
   currentSubtotalPriceSet?: { shopMoney: { amount: string } } | null;
   totalShippingPriceSet?: { shopMoney: { amount: string } } | null;
+  currentTotalTaxSet?: { shopMoney: { amount: string } } | null;
+  taxLines?: { title: string; priceSet: { shopMoney: { amount: string } } }[] | null;
   lineItems: { nodes: { title: string; variantTitle: string | null; sku: string | null; currentQuantity: number }[] };
 };
 
 const cents = (money?: { shopMoney: { amount: string } } | null) => (money ? Math.round(Number(money.shopMoney.amount) * 100) : null);
+
+/** Tax collected on a Shopify order, split by the name Shopify gives each tax (GST, PST, HST...). */
+function taxOf(order: ShopifyOrder): { cents: number; detail: Record<string, number> } | null {
+  const total = cents(order.currentTotalTaxSet);
+  if (total === null) return null;
+  const detail: Record<string, number> = {};
+  for (const line of order.taxLines ?? []) detail[line.title] = (detail[line.title] ?? 0) + cents(line.priceSet)!;
+  return { cents: total, detail: Object.keys(detail).length > 0 ? detail : { "Sales tax": total } };
+}
 
 export type SyncResult = { fetched: number; added: number; cancelled: number };
 
@@ -66,6 +77,7 @@ const ORDERS_QUERY = `
       nodes {
         name createdAt cancelledAt test displayFulfillmentStatus email
         currentSubtotalPriceSet { shopMoney { amount } } totalShippingPriceSet { shopMoney { amount } }
+        currentTotalTaxSet { shopMoney { amount } } taxLines { title priceSet { shopMoney { amount } } }
         shippingAddress { name company address1 address2 city provinceCode zip countryCodeV2 phone }
         lineItems(first: 50) { nodes { title variantTitle sku currentQuantity } }
       }
@@ -196,6 +208,7 @@ export async function ingestShopifyOrders(
         shipTo: pending ? shipToJson(order) : null,
         revenueCents: cents(order.currentSubtotalPriceSet),
         shippingRevenueCents: cents(order.totalShippingPriceSet),
+        tax: taxOf(order),
       },
       resolve,
     );
@@ -203,11 +216,16 @@ export async function ingestShopifyOrders(
       result.added += 1;
       if (pending) await onNewOrder?.(added, order.name);
     } else if (order.currentSubtotalPriceSet) {
-      // An order loaded earlier without amounts gets them filled in.
+      // An order loaded earlier gets its amounts and its tax breakdown filled in from Shopify.
+      const tax = taxOf(order);
       await db
         .update(orders)
-        .set({ revenueCents: cents(order.currentSubtotalPriceSet), shippingRevenueCents: cents(order.totalShippingPriceSet) })
-        .where(and(eq(orders.channel, "shopify"), eq(orders.ref, order.name), isNull(orders.revenueCents)));
+        .set({
+          revenueCents: cents(order.currentSubtotalPriceSet),
+          shippingRevenueCents: cents(order.totalShippingPriceSet),
+          ...(tax ? { taxCents: tax.cents, taxDetail: JSON.stringify(tax.detail) } : {}),
+        })
+        .where(and(eq(orders.channel, "shopify"), eq(orders.ref, order.name)));
     }
   }
   return result;

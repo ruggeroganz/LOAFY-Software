@@ -30,7 +30,10 @@ export type StartingData = {
     /** What was sold, in words, for sales that are not stock items (private label, other). */
     note?: string;
     invoice?: { id?: string; number?: string; totalCents?: number | null; paidOn?: string | null; squareOrderId?: string };
+    tax?: { cents: number; detail?: Record<string, number> };
   }[];
+  /** Per-item supplier facts and shipping rules. Only the fields given are set. */
+  items?: { sku: string; costUsdCents?: number; cbm?: number; dutyPercent?: number; maxLabelCents?: number; maxLabelSingleCents?: number; wholesaleCents?: number }[];
 };
 
 export type ImportResult = { opening: number; costs: number; orders: number; skippedOrders: number };
@@ -52,7 +55,7 @@ export function parseStartingData(json: string): StartingData {
 export async function importStartingData(db: Db, data: StartingData): Promise<ImportResult> {
   const all = await db.select().from(products);
   const bySku = new Map(all.map((p) => [p.sku, p]));
-  const unknown = [...data.opening, ...(data.costs ?? []), ...(data.wholesale ?? []), ...(data.history ?? []).flatMap((o) => o.lines)]
+  const unknown = [...data.opening, ...(data.costs ?? []), ...(data.wholesale ?? []), ...(data.items ?? []), ...(data.history ?? []).flatMap((o) => o.lines)]
     .map((r) => r.sku)
     .filter((sku) => !bySku.has(sku));
   if (unknown.length > 0) throw new Error(`Unknown SKUs in file: ${[...new Set(unknown)].join(", ")}`);
@@ -80,6 +83,10 @@ export async function importStartingData(db: Db, data: StartingData): Promise<Im
 
   for (const row of data.wholesale ?? []) {
     await db.update(products).set({ wholesaleCents: row.cents }).where(eq(products.sku, row.sku));
+  }
+
+  for (const { sku, ...fields } of data.items ?? []) {
+    if (Object.keys(fields).length > 0) await db.update(products).set(fields).where(eq(products.sku, sku));
   }
 
   // Retailers already in the app keep whatever was entered there.
@@ -116,6 +123,7 @@ export async function importStartingData(db: Db, data: StartingData): Promise<Im
         shippingRevenueCents: order.shippingRevenueCents ?? null,
         source: order.note ?? null,
         invoice: order.invoice,
+        tax: order.tax ?? null,
       },
       resolve,
     );

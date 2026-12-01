@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { blendedUnitCost, boxCbm, planContainer, type ContainerInputs } from "./container";
+import { blendedUnitCost, boxCbm, planContainer, supplierTimeline, unitCbm, type ContainerInputs } from "./container";
+import { addDays } from "./dates";
 
 const base: ContainerInputs = {
   own: [
@@ -30,6 +31,12 @@ describe("planContainer", () => {
     expect(plan.privateLabelCbm).toBeCloseTo(44);
     expect(plan.freeCbm).toBeCloseTo(4);
     expect(plan.roomFor).toEqual([{ name: "12in Queen", units: 18 }]);
+  });
+
+  it("uses an item's own duty rate over the order's", () => {
+    const plan = planContainer({ ...base, freightCad: 0, own: [{ productId: 1, qty: 10, costUsd: 100, cbm: 0.2 }, { productId: 2, qty: 10, costUsd: 100, cbm: 0.2, dutyPercent: 14 }] });
+    expect(plan.landed.map((l) => l.unitCad)).toEqual([expect.closeTo(151.9), expect.closeTo(159.6)]);
+    expect(plan.ownDutyCad).toBeCloseTo(119 + 196);
   });
 
   it("goes negative when the container is over-filled, and offers no extra units", () => {
@@ -74,5 +81,35 @@ describe("blendedUnitCost", () => {
   it("takes the new cost when nothing is on the shelf or the old cost is unknown", () => {
     expect(blendedUnitCost(0, 20000, 30, 24000)).toBe(24000);
     expect(blendedUnitCost(10, null, 30, 24000)).toBe(24000);
+  });
+});
+
+describe("unitCbm", () => {
+  it("prefers the stated volume, and otherwise shares a carton between its units", () => {
+    expect(unitCbm({ cbm: 0.208, lengthIn: 44, widthIn: 17, heightIn: 17, packSize: 1 })).toBe(0.208);
+    expect(unitCbm({ cbm: null, lengthIn: 24, widthIn: 16, heightIn: 8, packSize: 4 })).toBeCloseTo(0.0126, 3);
+    expect(unitCbm({ cbm: null, lengthIn: null, widthIn: null, heightIn: null, packSize: 1 })).toBeNull();
+  });
+});
+
+describe("supplierTimeline", () => {
+  const order = { orderedOn: "2026-12-01", shippedOn: null, eta: null, received: false };
+  const stages = (po: typeof order | object, today: string) => supplierTimeline({ ...order, ...po }, today, addDays).map((s) => [s.key, s.date, s.reached]);
+
+  it("estimates ready at 20 days, shipping 5 days later and arrival 35 days after that", () => {
+    expect(stages({}, "2026-12-05")).toEqual([["ordered", "2026-12-01", true], ["ready", "2026-12-21", false], ["shipped", "2026-12-26", false], ["arrives", "2027-01-30", false]]);
+  });
+
+  it("moves on by date for production, but waits to be told about shipping", () => {
+    expect(stages({}, "2027-01-15").map((s) => s[2])).toEqual([true, true, false, false]);
+  });
+
+  it("re-times arrival from the real ship date, and honours a stated arrival date", () => {
+    expect(stages({ shippedOn: "2027-01-04" }, "2027-01-05")[3]).toEqual(["arrives", "2027-02-08", false]);
+    expect(stages({ shippedOn: "2027-01-04", eta: "2027-02-20" }, "2027-01-05")[3][1]).toBe("2027-02-20");
+  });
+
+  it("never shows goods becoming ready after they shipped", () => {
+    expect(stages({ shippedOn: "2026-12-10" }, "2026-12-10").slice(1, 3)).toEqual([["ready", "2026-12-10", true], ["shipped", "2026-12-10", true]]);
   });
 });

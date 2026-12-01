@@ -56,9 +56,19 @@ function packagesFor(lines: Line[]): Package[] {
   );
 }
 
-/** The most this order's labels may cost in total without asking: each box's own limit, or the default. */
+/**
+ * The most this order's labels may cost in total without asking. Each full box
+ * counts at the item's limit (or the default). A part-filled carton counts
+ * between the single-unit limit and the full-carton limit, by how full it is.
+ */
 export function labelLimitCents(lines: Line[], settings: Pick<AppSettings, "defaultMaxLabelCents">): number {
-  return lines.reduce((sum, { qty, product: p }) => sum + Math.ceil(qty / p.packSize) * (p.maxLabelCents ?? settings.defaultMaxLabelCents), 0);
+  return lines.reduce((sum, { qty, product: p }) => {
+    const full = p.maxLabelCents ?? settings.defaultMaxLabelCents;
+    const loose = qty % p.packSize;
+    const single = p.maxLabelSingleCents ?? full;
+    const partBox = loose === 0 ? 0 : p.packSize <= 1 ? full : single + ((full - single) * (loose - 1)) / (p.packSize - 1);
+    return sum + Math.floor(qty / p.packSize) * full + Math.round(partBox);
+  }, 0);
 }
 
 async function bookLabel(db: Db, order: Order, lines: Line[], settings: AppSettings, services: Services, acceptRate: boolean): Promise<void> {
@@ -133,6 +143,8 @@ async function bill(db: Db, order: Order, lines: Line[], settings: AppSettings, 
   const unpriced = lines.filter((l) => l.product.wholesaleCents === null).map((l) => l.product.name);
   if (unpriced.length > 0) throw new Hold(`Add a wholesale price for: ${[...new Set(unpriced)].join(", ")}.`);
 
+  const subtotal = lines.reduce((sum, l) => sum + l.qty * l.product.wholesaleCents!, 0) + (order.shippingChargeCents ?? 0);
+  const tax = Math.round(subtotal * (settings.taxPercent / 100));
   const invoice = await services.invoicer.create({
     customerId: retailer.squareCustomerId,
     reference: order.ref,
@@ -151,7 +163,9 @@ async function bill(db: Db, order: Order, lines: Line[], settings: AppSettings, 
       invoiceNumber: invoice.number,
       invoiceUrl: invoice.url,
       squareOrderId: invoice.orderId ?? null,
-      invoiceTotalCents: invoice.totalCents ?? null,
+      invoiceTotalCents: invoice.totalCents ?? subtotal + tax,
+      taxCents: tax,
+      taxDetail: JSON.stringify({ GST: tax }),
     })
     .where(eq(orders.id, order.id));
 }

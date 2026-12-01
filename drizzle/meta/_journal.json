@@ -22,6 +22,13 @@
       "when": 1796140953348,
       "tag": "0002_sloppy_fallen_one",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1796142606497,
+      "tag": "0003_lumpy_stellaris",
+      "breakpoints": true
     }
   ]
 }
