@@ -5,19 +5,49 @@ Stock, orders and reorder planning for LOAFY. A web app that installs on a phone
 This repository holds code only. Stock counts, costs, retailer names and sales history live in the
 database and are loaded from a private file that is never committed (`data/private/` is git-ignored).
 
-## What it does today (phase 1)
+## What it does
 
+**Stock**
 - **One SKU list.** Every product has one official code (`src/lib/catalog.ts`). Old warehouse codes,
-  spreadsheet typos and Shopify titles are aliases that resolve to it. Pillow cartons convert to single pillows.
-- **Stock ledger.** Stock on hand is the sum of dated movements: opening count, shipments, deliveries,
-  corrections and warehouse counts. Nothing is overwritten.
-- **Shopify sync.** New orders reduce stock; cancelled orders put it back; items it cannot identify wait
-  on the Orders page until you say what they are.
-- **Reorder forecast.** Sales rate per item (weighted to the last 90 days), run-out date, last safe order
-  date and a suggested quantity. Each supplier's range is judged as a whole, so a slow seller at zero
-  never triggers an order by itself.
-- **Incoming.** Supplier orders on the water count toward cover and become stock when marked received.
+  spreadsheet typos and Shopify titles are aliases that resolve to it.
+- **Stock ledger.** Stock on hand is the sum of dated movements. Nothing is overwritten.
+- **Reorder forecast.** Sales rate per item (weighted to the last 90 days, scaled by expected growth),
+  run-out date, last safe order date and a suggested quantity. Each supplier's range is judged as a
+  whole, so a slow seller at zero never triggers an order by itself.
 - **Reconcile.** Paste a warehouse report and see only the items where the count differs.
+
+**Orders**
+- **Approval queue.** Shopify orders, retailer emails and pasted messages arrive as orders waiting for
+  approval. Stock is reserved at once; nothing ships until the order is approved. An order can be put
+  on standby or cancelled (which returns its stock).
+- **Fulfilment on approval** (`src/lib/fulfil.ts`): book the cheapest label, email the warehouse with
+  the label attached, then send tracking to Shopify or create the retailer's Square invoice with
+  marked-up shipping. Each finished step is saved, so a retry never repeats one.
+- **Label price limit.** Each box has a maximum label price (a default, or per item). If the cheapest
+  rate is over the order's limit, nothing is booked and the owner is asked.
+- **Manual fallback.** Any service without credentials becomes a step done by hand in the app, so the
+  workflow is usable before everything is connected.
+- **Notifications.** New orders and anything needing a decision are pushed to subscribed devices.
+
+**Supplier orders**
+- **Container planner.** Start from the suggested quantities, fit them around a private-label
+  customer's units, see how full the container is, and copy the order message for the supplier.
+  Placing the order turns it into incoming stock; receiving it adds it to the ledger.
+
+### How far each connection has been tested
+
+All of the logic above is covered by the test suite, using stand-ins for the outside services.
+None of the connectors in `src/lib/connect/` has been run against its live service yet.
+
+| Connection | Status |
+|---|---|
+| Shopify (orders in, tracking out) | Written against the Admin API schema; not run with live credentials |
+| Square invoices | Request shapes mirror existing invoices; not run with live credentials |
+| Gmail (send, read) | Not run with live credentials |
+| Order reader (Claude) | Not run with live credentials |
+| Stock sheet | Not run with live credentials |
+| Web push | Not delivered to a real device yet |
+| Freightcom | **Unverified.** The official API docs were unreachable when this was written; the request shapes come from third-party integrations. Check against the docs and sandbox first |
 
 ## Run it locally
 
@@ -40,12 +70,13 @@ that combination has not been deployed yet, so treat these steps as the plan rat
 4. Open the app, sign in, go to Settings and load the starting-data file.
 5. On a phone, open the site and choose "Add to Home Screen".
 
-`vercel.json` schedules a Shopify sync once a day; the "Check Shopify now" button on the Orders page runs
-one on demand.
+`vercel.json` schedules the sync job (Shopify orders, retailer emails, stock sheet) once a day. For orders
+to arrive promptly it should run every few minutes, which needs a host plan that allows it. The
+"Check Shopify now" button on the Orders page runs a Shopify sync on demand.
 
 ### Connecting Shopify
 
-Create an app for the store with the `read_orders` permission, then set `SHOPIFY_STORE_DOMAIN` and
+Create an app for the store with permission to read orders and to write fulfilments, then set `SHOPIFY_STORE_DOMAIN` and
 its credentials. The first sync reads the past year so the forecast has history; only orders after the
 opening stock count reduce stock.
 
@@ -66,12 +97,8 @@ title changes, the line appears under "Items the app does not recognise" until i
 
 Loading it twice is safe. History orders feed the forecast and never change stock.
 
-## Planned
+## Not built yet
 
-- **Phase 2: order inbox.** Shopify and retailer email orders arrive as drafts with a phone notification.
-  Each waits for approval: fulfil, or put on standby. Approval emails Acumen and drafts the Square invoice
-  (shipping plus markup, retailer payment terms; paid status is marked by hand because retailers pay by e-transfer).
-- **Phase 3: labels.** Freightcom rates and booking. Each package type has a maximum label price: at or
-  below it the label is booked on approval; above it nothing is bought and a notification asks what to do.
-- **Phase 4: containers and supplier orders.** Private-label orders as the anchor of a container, with the
-  LOAFY add-on list built from the forecast.
+- Marking an invoice paid in Square from the app (paid status is tracked in the app only).
+- Combining several orders from one retailer into a single invoice.
+- Sending the supplier message automatically (WeChat has no usable API; it is copy and paste).

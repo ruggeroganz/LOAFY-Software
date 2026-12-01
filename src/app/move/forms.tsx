@@ -3,6 +3,7 @@
 import { useActionState, useState } from "react";
 import { recordAdjustment, recordShipment } from "@/app/actions";
 import { Notice } from "@/components/ui";
+import { useFormAction } from "@/components/use-form-action";
 
 export type ProductOption = { id: number; sku: string; name: string; onHand: number };
 
@@ -20,13 +21,13 @@ function ProductSelect({ products, valueKey, ...props }: { products: ProductOpti
 }
 
 export function ShipmentForm({ products, today }: { products: ProductOption[]; today: string }) {
-  const [result, action, pending] = useActionState(recordShipment, null);
+  const [result, onSubmit, pending] = useFormAction(recordShipment);
   const [lines, setLines] = useState([{ sku: "", qty: 1 }]);
   const update = (index: number, patch: Partial<(typeof lines)[number]>) =>
     setLines(lines.map((line, i) => (i === index ? { ...line, ...patch } : line)));
 
   return (
-    <form action={action} className="card space-y-4 p-4">
+    <form onSubmit={onSubmit} className="card space-y-4 p-4">
       <input type="hidden" name="lines" value={JSON.stringify(lines)} />
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
@@ -43,7 +44,7 @@ export function ShipmentForm({ products, today }: { products: ProductOption[]; t
         </div>
         <div>
           <label className="label" htmlFor="customer">Retailer or customer</label>
-          <input id="customer" name="customer" className="input" placeholder="Design Therapy" />
+          <input id="customer" name="customer" className="input" placeholder="Example Store" />
         </div>
         <div>
           <label className="label" htmlFor="ref">Order or PO number</label>

@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import type { Db } from "@/db";
-import { movements, products } from "@/db/schema";
+import { movements, products, retailers } from "@/db/schema";
 import { addDays, isIsoDate } from "./dates";
 import { buildResolver, getSettings, recordOrder, setSetting } from "./inventory";
 
@@ -13,6 +13,9 @@ export type StartingData = {
   asOf: string;
   opening: { sku: string; qty: number }[];
   costs?: { sku: string; unitCostCents: number }[];
+  /** What retailers are invoiced per unit. */
+  wholesale?: { sku: string; cents: number }[];
+  retailers?: { name: string; emails?: string; squareCustomerId?: string | null; termsDays?: number; address?: Record<string, string> | null }[];
   history?: { channel: "shopify" | "retail"; ref: string; customer?: string; date: string; lines: { sku: string; qty: number }[] }[];
 };
 
@@ -35,7 +38,7 @@ export function parseStartingData(json: string): StartingData {
 export async function importStartingData(db: Db, data: StartingData): Promise<ImportResult> {
   const all = await db.select().from(products);
   const bySku = new Map(all.map((p) => [p.sku, p]));
-  const unknown = [...data.opening, ...(data.costs ?? []), ...(data.history ?? []).flatMap((o) => o.lines)]
+  const unknown = [...data.opening, ...(data.costs ?? []), ...(data.wholesale ?? []), ...(data.history ?? []).flatMap((o) => o.lines)]
     .map((r) => r.sku)
     .filter((sku) => !bySku.has(sku));
   if (unknown.length > 0) throw new Error(`Unknown SKUs in file: ${[...new Set(unknown)].join(", ")}`);
@@ -61,6 +64,20 @@ export async function importStartingData(db: Db, data: StartingData): Promise<Im
     result.costs += 1;
   }
 
+  for (const row of data.wholesale ?? []) {
+    await db.update(products).set({ wholesaleCents: row.cents }).where(eq(products.sku, row.sku));
+  }
+
+  // Retailers already in the app keep whatever was entered there.
+  const known = await db.select().from(retailers);
+  for (const r of data.retailers ?? []) {
+    await db
+      .insert(retailers)
+      .values({ name: r.name, emails: r.emails ?? "", squareCustomerId: r.squareCustomerId ?? null, termsDays: r.termsDays ?? 14, address: r.address ? JSON.stringify(r.address) : null })
+      .onConflictDoNothing();
+  }
+  const retailerIds = new Map([...known, ...(await db.select().from(retailers))].map((r) => [r.name, r.id]));
+
   // From the day after the count, orders reduce stock. Never move an existing start date.
   if ((await getSettings(db)).trackingStart === null) await setSetting(db, "trackingStart", addDays(data.asOf, 1));
 
@@ -72,6 +89,7 @@ export async function importStartingData(db: Db, data: StartingData): Promise<Im
         channel: order.channel,
         ref: order.ref,
         customer: order.customer,
+        retailerId: (order.customer && retailerIds.get(order.customer)) || null,
         orderedOn: order.date,
         lines: order.lines.map((l) => ({ title: l.sku, qty: l.qty })),
         deductStock: false,

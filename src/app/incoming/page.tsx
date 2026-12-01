@@ -1,7 +1,9 @@
-import { asc, eq, isNull } from "drizzle-orm";
+import Link from "next/link";
+import { asc, desc, eq, isNull } from "drizzle-orm";
 import { getDb } from "@/db";
-import { inbound, products } from "@/db/schema";
-import { receiveInboundAction, removeInboundAction } from "@/app/actions";
+import { inbound, products, purchaseOrders } from "@/db/schema";
+import { createPurchaseOrder, receiveInboundAction, removeInboundAction } from "@/app/actions";
+import { SUPPLIER_GROUPS } from "@/lib/catalog";
 import { PageHeader } from "@/components/ui";
 import { formatDate } from "@/lib/dates";
 import { AddInboundForm } from "./add-form";
@@ -9,6 +11,7 @@ import { AddInboundForm } from "./add-form";
 export const metadata = { title: "Incoming" };
 
 export default async function IncomingPage() {
+  const pos = await getDb().select().from(purchaseOrders).orderBy(desc(purchaseOrders.id)).limit(20);
   const open = await getDb()
     .select({ id: inbound.id, qty: inbound.qty, eta: inbound.eta, note: inbound.note, sku: products.sku, name: products.name })
     .from(inbound)
@@ -22,6 +25,30 @@ export default async function IncomingPage() {
         Stock ordered from suppliers that has not arrived. It counts toward each item&apos;s cover, so the app stops asking you to
         reorder what is already on the water.
       </PageHeader>
+      <section className="card mb-4 p-4">
+        <h2 className="text-sm font-semibold">Supplier orders</h2>
+        {pos.length > 0 && (
+          <ul className="mt-2 divide-y divide-stone-100">
+            {pos.map((po) => (
+              <li key={po.id}>
+                <Link href={`/incoming/${po.id}`} className="flex flex-wrap justify-between gap-2 py-2 text-sm hover:underline">
+                  <span className="font-medium">{po.title}</span>
+                  <span className="text-stone-500">{po.status === "draft" ? "Draft" : po.status === "ordered" ? `Ordered${po.eta ? `, expected ${formatDate(po.eta)}` : ""}` : "Received"}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="mt-3 flex flex-wrap gap-2">
+          {SUPPLIER_GROUPS.map((g) => (
+            <form key={g.key} action={createPurchaseOrder}>
+              <input type="hidden" name="group" value={g.key} />
+              <button className="btn btn-small">Plan a {g.name.toLowerCase()} order</button>
+            </form>
+          ))}
+        </div>
+      </section>
+
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <section className="card overflow-hidden">
           <h2 className="border-b border-stone-200 px-3 py-2.5 text-sm font-semibold">On order</h2>

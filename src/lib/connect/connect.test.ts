@@ -126,7 +126,7 @@ describe("reading an order from a message", () => {
   let db: Db;
   beforeEach(async () => {
     db = await testDb();
-    await db.insert(retailers).values({ name: "Design Therapy", emails: "orders@dt.example", address: JSON.stringify(TO) });
+    await db.insert(retailers).values({ name: "Example Store", emails: "orders@store.example", address: JSON.stringify(TO) });
   });
   const all = () => db.select().from(orders);
 
@@ -139,10 +139,10 @@ describe("reading an order from a message", () => {
   });
 
   it("queues a recognised retailer's order for approval, reserving stock and using their usual address", async () => {
-    const result = await draftOrderFromMessage(db, "2 queen luxe plush pls, PO 6020", "2026-12-02", read({ retailer: "Design Therapy", reference: "PO 6020", lines: [{ sku: "LF-L-Q-A", qty: 2, wording: "2 queen luxe plush" }] }));
+    const result = await draftOrderFromMessage(db, "2 queen luxe plush pls, PO 6020", "2026-12-02", read({ retailer: "Example Store", reference: "PO 6020", lines: [{ sku: "LF-L-Q-A", qty: 2, wording: "2 queen luxe plush" }] }));
     const [order] = await all();
     expect(result.orderId).toBe(order.id);
-    expect(order).toMatchObject({ status: "pending", channel: "retail", ref: "PO 6020", customer: "Design Therapy", attention: null, source: "2 queen luxe plush pls, PO 6020" });
+    expect(order).toMatchObject({ status: "pending", channel: "retail", ref: "PO 6020", customer: "Example Store", attention: null, source: "2 queen luxe plush pls, PO 6020" });
     expect(JSON.parse(order.shipTo!).city).toBe("Calgary");
     expect((await stockByProduct(db)).get(await productId(db, "LF-L-Q-A"))).toBe(-2);
   });
@@ -159,8 +159,8 @@ describe("reading an order from a message", () => {
   });
 
   it("reads each retailer email once", async () => {
-    const emails = async (senders: string[]) => (expect(senders).toEqual(["orders@dt.example"]), [{ id: "m1", from: "orders@dt.example", subject: "Order", text: "1 element queen" }]);
-    const reader = read({ retailer: "Design Therapy", lines: [{ sku: "LF-E-Q", qty: 1, wording: "1 element queen" }] });
+    const emails = async (senders: string[]) => (expect(senders).toEqual(["orders@store.example"]), [{ id: "m1", from: "orders@store.example", subject: "Order", text: "1 element queen" }]);
+    const reader = read({ retailer: "Example Store", lines: [{ sku: "LF-E-Q", qty: 1, wording: "1 element queen" }] });
     const notified: number[] = [];
     expect(await processInbox(db, "2026-12-02", async (id) => void notified.push(id), emails, reader)).toEqual({ checked: 1, drafted: 1 });
     expect(await processInbox(db, "2026-12-02", async (id) => void notified.push(id), emails, reader)).toEqual({ checked: 0, drafted: 0 });

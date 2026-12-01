@@ -1,3 +1,3 @@
 {
-  "crons": [{ "path": "/api/cron/shopify", "schedule": "0 13 * * *" }]
+  "crons": [{ "path": "/api/cron/sync", "schedule": "0 13 * * *" }]
 }

@@ -45,3 +45,16 @@ export function Notice({ result }: { result: { ok: boolean; message: string } | 
     </p>
   );
 }
+
+const ORDER_STATUS: Record<string, { label: string; className: string }> = {
+  pending: { label: "Waiting for approval", className: "bg-amber-50 text-amber-800" },
+  attention: { label: "Needs a decision", className: "bg-red-50 text-red-800" },
+  standby: { label: "On standby", className: "bg-stone-100 text-stone-700" },
+  fulfilled: { label: "Fulfilled", className: "bg-emerald-50 text-emerald-800" },
+  cancelled: { label: "Cancelled", className: "bg-stone-100 text-stone-500" },
+};
+
+export function OrderStatus({ status }: { status: string }) {
+  const { label, className } = ORDER_STATUS[status] ?? { label: status, className: "bg-stone-100 text-stone-600" };
+  return <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${className}`}>{label}</span>;
+}

@@ -58,7 +58,7 @@ beforeEach(async () => {
   notices = [];
   rateCents = 7000;
   await db.update(products).set({ weightLb: 80, lengthIn: 44, widthIn: 16, heightIn: 16, wholesaleCents: 60000 });
-  await db.insert(retailers).values({ name: "Design Therapy", squareCustomerId: "CUST1", termsDays: 14 });
+  await db.insert(retailers).values({ name: "Example Store", squareCustomerId: "CUST1", termsDays: 14 });
   await setSetting(db, "warehouseEmail", "warehouse@example.com");
   await setSetting(db, "shipFrom", JSON.stringify({ name: "Acumen", line1: "1 Dock Rd", city: "Delta", region: "BC", postal: "V4G 1A1", country: "CA" }));
   await setSetting(db, "invoiceNote", "Pay by e-transfer");
@@ -70,7 +70,7 @@ describe("approving a retailer order", () => {
     await runFulfilment(db, id, services(), TODAY);
 
     expect(log).toEqual(["book slow x1"]);
-    expect(sent).toEqual([expect.objectContaining({ to: "warehouse@example.com", subject: "Order to fulfill: Design Therapy PO 6013", attached: 1 })]);
+    expect(sent).toEqual([expect.objectContaining({ to: "warehouse@example.com", subject: "Order to fulfill: Example Store PO 6013", attached: 1 })]);
     expect(sent[0].text).toContain("1 x LF-L-Q-A");
     expect(sent[0].text).toContain("Tracking: TRACK1");
     expect(invoices).toEqual([

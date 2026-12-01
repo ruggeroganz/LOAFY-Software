@@ -6,6 +6,8 @@ import { aliases, movements } from "@/db/schema";
 import { PageHeader, StatusChip } from "@/components/ui";
 import { addDays, formatDate, localDate } from "@/lib/dates";
 import { getOverview, salesByProduct } from "@/lib/inventory";
+import { money } from "@/lib/orders";
+import { DetailsForm } from "./details-form";
 
 const TYPE_LABEL: Record<string, string> = {
   opening: "Opening stock",
@@ -36,7 +38,7 @@ export default async function ProductPage({ params }: { params: Promise<{ sku: s
   const { sku } = await params;
   const db = getDb();
   const today = localDate();
-  const { rows } = await getOverview(db, today);
+  const { rows, settings } = await getOverview(db, today);
   const row = rows.find((r) => r.product.sku === decodeURIComponent(sku));
   if (!row) notFound();
   const { product, forecast: f } = row;
@@ -80,6 +82,8 @@ export default async function ProductPage({ params }: { params: Promise<{ sku: s
           </div>
         ))}
       </dl>
+
+      <DetailsForm product={product} defaultLimit={money(settings.defaultMaxLabelCents)} />
 
       <section className="card mb-4 p-4">
         <h2 className="text-sm font-semibold">Units sold per month</h2>

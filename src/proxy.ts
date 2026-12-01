@@ -16,5 +16,5 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   // The cron endpoint checks its own secret; static assets need no session.
-  matcher: ["/((?!_next/|api/cron/|manifest.webmanifest|icon|apple-icon|favicon.ico).*)"],
+  matcher: ["/((?!_next/|api/cron/|manifest.webmanifest|sw.js|icon|apple-icon|favicon.ico).*)"],
 };

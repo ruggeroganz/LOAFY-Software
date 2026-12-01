@@ -8,7 +8,8 @@ export function AddInboundForm() {
   const [result, action, pending] = useActionState(addInbound, null);
   return (
     <form action={action} className="card space-y-4 p-4">
-      <h2 className="text-sm font-semibold">Add a supplier order</h2>
+      <h2 className="text-sm font-semibold">Quick add</h2>
+      <p className="hint">For stock already ordered that you do not need to plan here.</p>
       <div>
         <label className="label" htmlFor="lines">Items ordered</label>
         <textarea id="lines" name="lines" rows={6} required className="input" placeholder={"LF-L-Q-A 20\nLF-E-Q 30\nLF-P-S 400"} />
