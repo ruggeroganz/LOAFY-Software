@@ -57,9 +57,9 @@ title changes, the line appears under "Items the app does not recognise" until i
 ```json
 {
   "asOf": "2026-11-30",
-  "opening": [{ "sku": "LF-L-Q-A", "qty": 8 }],
-  "costs": [{ "sku": "LF-L-Q-A", "unitCostCents": 33775 }],
-  "history": [{ "channel": "retail", "ref": "Square 0100758", "customer": "…", "date": "2026-11-24",
+  "opening": [{ "sku": "LF-L-Q-A", "qty": 10 }],
+  "costs": [{ "sku": "LF-L-Q-A", "unitCostCents": 25000 }],
+  "history": [{ "channel": "retail", "ref": "INV-1001", "customer": "Example Store", "date": "2026-11-01",
                 "lines": [{ "sku": "LF-L-Q-A", "qty": 1 }] }]
 }
 ```
