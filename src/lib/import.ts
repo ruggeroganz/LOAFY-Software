@@ -1,8 +1,8 @@
 import { eq } from "drizzle-orm";
 import type { Db } from "@/db";
-import { movements, products, retailers } from "@/db/schema";
+import { movements, products, retailers, settings as settingsTable } from "@/db/schema";
 import { addDays, isIsoDate } from "./dates";
-import { buildResolver, getSettings, recordOrder, setSetting } from "./inventory";
+import { buildResolver, getSettings, recordOrder, setSetting, type AppSettings } from "./inventory";
 
 /**
  * The private starting data: stock counts, unit costs and past sales.
@@ -16,7 +16,21 @@ export type StartingData = {
   /** What retailers are invoiced per unit. */
   wholesale?: { sku: string; cents: number }[];
   retailers?: { name: string; emails?: string; squareCustomerId?: string | null; termsDays?: number; address?: Record<string, string> | null }[];
-  history?: { channel: "shopify" | "retail"; ref: string; customer?: string; date: string; lines: { sku: string; qty: number }[] }[];
+  /** Settings to apply where nothing has been set yet (warehouse email, invoice note, ...). */
+  settings?: Record<string, string | number>;
+  history?: {
+    channel: "shopify" | "retail" | "private_label" | "other";
+    ref: string;
+    customer?: string;
+    date: string;
+    lines: { sku: string; qty: number }[];
+    /** Sales before tax and shipping, in cents. */
+    revenueCents?: number | null;
+    shippingRevenueCents?: number | null;
+    /** What was sold, in words, for sales that are not stock items (private label, other). */
+    note?: string;
+    invoice?: { id?: string; number?: string; totalCents?: number | null; paidOn?: string | null; squareOrderId?: string };
+  }[];
 };
 
 export type ImportResult = { opening: number; costs: number; orders: number; skippedOrders: number };
@@ -78,6 +92,11 @@ export async function importStartingData(db: Db, data: StartingData): Promise<Im
   }
   const retailerIds = new Map([...known, ...(await db.select().from(retailers))].map((r) => [r.name, r.id]));
 
+  const stored = new Set((await db.select().from(settingsTable)).map((r) => r.key));
+  for (const [key, value] of Object.entries(data.settings ?? {})) {
+    if (!stored.has(key)) await setSetting(db, key as keyof AppSettings, value);
+  }
+
   // From the day after the count, orders reduce stock. Never move an existing start date.
   if ((await getSettings(db)).trackingStart === null) await setSetting(db, "trackingStart", addDays(data.asOf, 1));
 
@@ -93,6 +112,10 @@ export async function importStartingData(db: Db, data: StartingData): Promise<Im
         orderedOn: order.date,
         lines: order.lines.map((l) => ({ title: l.sku, qty: l.qty })),
         deductStock: false,
+        revenueCents: order.revenueCents ?? null,
+        shippingRevenueCents: order.shippingRevenueCents ?? null,
+        source: order.note ?? null,
+        invoice: order.invoice,
       },
       resolve,
     );

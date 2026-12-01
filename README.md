@@ -27,12 +27,23 @@ database and are loaded from a private file that is never committed (`data/priva
   rate is over the order's limit, nothing is booked and the owner is asked.
 - **Manual fallback.** Any service without credentials becomes a step done by hand in the app, so the
   workflow is usable before everything is connected.
+- **Shipping billed to retailers** is the label cost plus a markup, landing on uneven cents.
+- **Payments.** Interac e-Transfer deposit notices in the inbox are matched to unpaid invoices by exact
+  total, and the invoice is marked paid. Anything ambiguous is left for a person.
 - **Notifications.** New orders and anything needing a decision are pushed to subscribed devices.
 
 **Supplier orders**
-- **Container planner.** Start from the suggested quantities, fit them around a private-label
-  customer's units, see how full the container is, and copy the order message for the supplier.
-  Placing the order turns it into incoming stock; receiving it adds it to the ledger.
+- **Container planner** (`src/lib/container.ts`). Set LOAFY's order, then build the private-label
+  customer's order around it. Space is counted in cubic metres from each box size. Landed cost per unit
+  is supplier price at the exchange rate, plus duty, plus a share of freight by volume. The
+  private-label deal shows revenue, cost and profit. Receiving the order adds it to stock and blends
+  the landed cost into each item's unit cost.
+
+**Money**
+- **Finance.** Sales by channel, shipping billed, product and label cost and gross profit per month;
+  unpaid invoices; sales by customer; private-label deals. Each order keeps the product cost it had
+  when recorded.
+- **Ask.** A chat that answers questions from a snapshot of the app's own numbers.
 
 ### How far each connection has been tested
 
@@ -43,9 +54,10 @@ None of the connectors in `src/lib/connect/` has been run against its live servi
 |---|---|
 | Shopify (orders in, tracking out) | Written against the Admin API schema; not run with live credentials |
 | Square invoices | Request shapes mirror existing invoices; not run with live credentials |
-| Gmail (send, read) | Not run with live credentials |
-| Order reader (Claude) | Not run with live credentials |
-| Stock sheet | Not run with live credentials |
+| Microsoft 365 or Gmail (send, read) | Not run with live credentials |
+| E-transfer notices | Tested on a made-up notice; the wording of real ones from your bank still needs checking |
+| Square: marking an invoice paid | **Unverified** that Square accepts an outside payment against an invoice this way |
+| Order reader and Ask (Claude) | Not run with live credentials |
 | Web push | Not delivered to a real device yet |
 | Freightcom | **Unverified.** The official API docs were unreachable when this was written; the request shapes come from third-party integrations. Check against the docs and sandbox first |
 
@@ -63,6 +75,7 @@ npm run dev
 
 The app needs a Node host and a hosted SQLite database. It was built with Vercel and Turso in mind;
 that combination has not been deployed yet, so treat these steps as the plan rather than a tested recipe.
+Cloudflare is the other candidate and would need its Next.js adapter added first.
 
 1. Create a Turso database and copy its URL and auth token.
 2. Import this repository into Vercel and set the variables listed in `.env.example`.
@@ -99,6 +112,5 @@ Loading it twice is safe. History orders feed the forecast and never change stoc
 
 ## Not built yet
 
-- Marking an invoice paid in Square from the app (paid status is tracked in the app only).
 - Combining several orders from one retailer into a single invoice.
 - Sending the supplier message automatically (WeChat has no usable API; it is copy and paste).

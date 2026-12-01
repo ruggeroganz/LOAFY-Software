@@ -131,8 +131,12 @@ export default async function StockPage() {
         ))}
       </div>
 
+      <p className="mt-4 text-sm">
+        <Link href="/reconcile" className="font-medium text-brand underline">Check these numbers against a warehouse report</Link>
+      </p>
+
       {value > 0 && (
-        <p className="mt-4 text-sm text-stone-600">
+        <p className="mt-2 text-sm text-stone-600">
           Stock value at cost: {new Intl.NumberFormat("en-CA", { style: "currency", currency: "CAD", maximumFractionDigits: 0 }).format(value / 100)}{" "}
           (items without a cost entered are not counted).
         </p>

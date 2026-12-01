@@ -7,7 +7,7 @@ import { freightcomConfigured } from "@/lib/connect/freightcom";
 import { mailConfigured } from "@/lib/services";
 import { readerConfigured } from "@/lib/connect/read-order";
 import { squareConfigured } from "@/lib/connect/square";
-import { FulfilmentForm, ImportForm, PushButton, SettingsForm } from "./forms";
+import { FulfilmentForm, ImportCostsForm, ImportForm, PushButton, SettingsForm } from "./forms";
 
 export const metadata = { title: "Settings" };
 
@@ -18,7 +18,7 @@ export default async function SettingsPage() {
     ["Freightcom", freightcomConfigured(), "Quotes and books shipping labels"],
     ["Email", mailConfigured(), "Emails the warehouse, reads retailer orders and e-transfer notices"],
     ["Square", squareConfigured(), "Creates retailer invoices"],
-    ["Order reader", readerConfigured(), "Reads pasted or emailed orders into drafts"],
+    ["Assistant", readerConfigured(), "Reads pasted or emailed orders into drafts and answers questions on the Ask page"],
   ];
   return (
     <div className="mx-auto max-w-3xl space-y-4">
@@ -26,6 +26,7 @@ export default async function SettingsPage() {
       <SettingsForm settings={settings} />
 
       <FulfilmentForm settings={settings} />
+      <ImportCostsForm settings={settings} />
       <PushButton publicKey={process.env.VAPID_PUBLIC_KEY ?? null} />
 
       <section className="card p-4 text-sm">

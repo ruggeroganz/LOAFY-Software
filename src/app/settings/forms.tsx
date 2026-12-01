@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useState } from "react";
-import { importData, saveFulfilmentSettings, savePushSubscription, saveSettings, type Result } from "@/app/actions";
+import { importData, saveFulfilmentSettings, saveImportSettings, savePushSubscription, saveSettings, type Result } from "@/app/actions";
 import { AddressFields } from "@/components/address-fields";
 import { parseAddress } from "@/lib/orders";
 import { Notice } from "@/components/ui";
@@ -130,5 +130,34 @@ export function PushButton({ publicKey }: { publicKey: string | null }) {
       {publicKey ? <button className="btn" onClick={enable} disabled={busy}>Turn on for this device</button> : <p className="text-stone-600">Not set up yet: the app needs its notification keys (see the README).</p>}
       <Notice result={result} />
     </section>
+  );
+}
+
+export function ImportCostsForm({ settings }: { settings: AppSettings }) {
+  const [result, onSubmit, pending] = useFormAction(saveImportSettings);
+  const rate = (name: keyof AppSettings & string, label: string, step = "0.1") => (
+    <div>
+      <label className="label" htmlFor={name}>{label}</label>
+      <input id={name} name={name} type="number" min={0} step={step} defaultValue={settings[name] as number} required className="input num" />
+    </div>
+  );
+  return (
+    <form onSubmit={onSubmit} className="card space-y-4 p-4">
+      <h2 className="text-sm font-semibold">Importing and the orders inbox</h2>
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+        {rate("fxRate", "C$ per US$", "0.0001")}
+        {rate("dutyMattressPercent", "Mattress duty (%)")}
+        {rate("dutyPillowPercent", "Pillow duty (%)")}
+        {rate("dutySleepkitPercent", "Sleep Kit duty (%)")}
+      </div>
+      <p className="hint">Starting values for each new supplier order; you can change them on the order.</p>
+      <div>
+        <label className="label" htmlFor="ordersAddress">Orders email address</label>
+        <input id="ordersAddress" name="ordersAddress" type="email" defaultValue={settings.ordersAddress} className="input" placeholder="orders@yourdomain.ca" />
+        <p className="hint">Anything sent to this address is read as a possible order. Mail from a retailer&apos;s known address is read wherever it was sent. Other mail is never read.</p>
+      </div>
+      <button className="btn btn-primary" disabled={pending}>Save</button>
+      <Notice result={result} />
+    </form>
   );
 }

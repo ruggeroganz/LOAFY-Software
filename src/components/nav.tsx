@@ -6,7 +6,12 @@ import { usePathname } from "next/navigation";
 const LINKS = [
   { href: "/", label: "Stock" },
   { href: "/orders", label: "Orders" },
-  { href: "/incoming", label: "Incoming" },
+  { href: "/incoming", label: "Supply" },
+  { href: "/finance", label: "Finance" },
+  { href: "/ask", label: "Ask" },
+];
+// Shown in the top bar only; the phone tab bar has room for five.
+const MORE = [
   { href: "/reconcile", label: "Reconcile" },
   { href: "/settings", label: "Settings" },
 ];
@@ -14,7 +19,7 @@ const LINKS = [
 export function Nav() {
   const pathname = usePathname();
   if (pathname === "/login") return null;
-  const isCurrent = (href: string) => (href === "/" ? pathname === "/" || pathname.startsWith("/products") : pathname.startsWith(href));
+  const isCurrent = (href: string) => (href === "/" ? pathname === "/" || pathname.startsWith("/products") || pathname.startsWith("/reconcile") : pathname.startsWith(href));
 
   return (
     <>
@@ -23,8 +28,8 @@ export function Nav() {
           <Link href="/" className="text-base font-semibold tracking-tight text-brand">
             LOAFY Ops
           </Link>
-          <nav className="hidden gap-1 sm:flex">
-            {LINKS.map((link) => (
+          <nav className="hidden gap-1 md:flex">
+            {[...LINKS, ...MORE].map((link) => (
               <Link
                 key={link.href}
                 href={link.href}
@@ -35,12 +40,15 @@ export function Nav() {
               </Link>
             ))}
           </nav>
-          <Link href="/move" className="btn btn-primary btn-small ml-auto">
+          <Link href="/settings" className="ml-auto text-sm text-stone-600 hover:underline md:hidden">
+            Settings
+          </Link>
+          <Link href="/move" className="btn btn-primary btn-small md:ml-auto">
             Record stock change
           </Link>
         </div>
       </header>
-      <nav className="fixed inset-x-0 bottom-0 z-10 grid grid-cols-5 border-t border-stone-200 bg-white pb-[env(safe-area-inset-bottom)] sm:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-10 grid grid-cols-5 border-t border-stone-200 bg-white pb-[env(safe-area-inset-bottom)] md:hidden">
         {LINKS.map((link) => (
           <Link
             key={link.href}

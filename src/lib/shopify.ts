@@ -1,6 +1,6 @@
 import type { Db } from "@/db";
 import { orders } from "@/db/schema";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { shopifyLabel } from "./catalog";
 import { addDays, localDate } from "./dates";
 import type { Services } from "./fulfil";
@@ -9,7 +9,8 @@ import { buildResolver, cancelOrder, getSettings, recordOrder, setSetting } from
 const API_VERSION = "2026-10";
 /** Re-read this many days on every sync so late cancellations are picked up. */
 const OVERLAP_DAYS = 14;
-const FIRST_SYNC_DAYS = 365;
+/** The first sync reaches back three years, so sales history and finance start complete. */
+const FIRST_SYNC_DAYS = 1095;
 
 export type ShopifyOrder = {
   name: string;
@@ -29,8 +30,12 @@ export type ShopifyOrder = {
     countryCodeV2: string | null;
     phone: string | null;
   } | null;
+  currentSubtotalPriceSet?: { shopMoney: { amount: string } } | null;
+  totalShippingPriceSet?: { shopMoney: { amount: string } } | null;
   lineItems: { nodes: { title: string; variantTitle: string | null; sku: string | null; currentQuantity: number }[] };
 };
+
+const cents = (money?: { shopMoney: { amount: string } } | null) => (money ? Math.round(Number(money.shopMoney.amount) * 100) : null);
 
 export type SyncResult = { fetched: number; added: number; cancelled: number };
 
@@ -60,6 +65,7 @@ const ORDERS_QUERY = `
     orders(first: 100, after: $after, query: $query, sortKey: CREATED_AT) {
       nodes {
         name createdAt cancelledAt test displayFulfillmentStatus email
+        currentSubtotalPriceSet { shopMoney { amount } } totalShippingPriceSet { shopMoney { amount } }
         shippingAddress { name company address1 address2 city provinceCode zip countryCodeV2 phone }
         lineItems(first: 50) { nodes { title variantTitle sku currentQuantity } }
       }
@@ -188,12 +194,20 @@ export async function ingestShopifyOrders(
         status: pending ? "pending" : "fulfilled",
         customer: order.shippingAddress?.name ?? null,
         shipTo: pending ? shipToJson(order) : null,
+        revenueCents: cents(order.currentSubtotalPriceSet),
+        shippingRevenueCents: cents(order.totalShippingPriceSet),
       },
       resolve,
     );
     if (added !== null) {
       result.added += 1;
       if (pending) await onNewOrder?.(added, order.name);
+    } else if (order.currentSubtotalPriceSet) {
+      // An order loaded earlier without amounts gets them filled in.
+      await db
+        .update(orders)
+        .set({ revenueCents: cents(order.currentSubtotalPriceSet), shippingRevenueCents: cents(order.totalShippingPriceSet) })
+        .where(and(eq(orders.channel, "shopify"), eq(orders.ref, order.name), isNull(orders.revenueCents)));
     }
   }
   return result;

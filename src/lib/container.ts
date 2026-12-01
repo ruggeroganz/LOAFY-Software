@@ -13,6 +13,12 @@ export function boxCbm(box: { lengthIn: number | null; widthIn: number | null; h
   return (box.lengthIn * box.widthIn * box.heightIn) / CUBIC_INCHES_PER_CBM;
 }
 
+/** Container space one sellable unit takes; a carton's volume is shared between the units in it. */
+export function unitCbm(product: { lengthIn: number | null; widthIn: number | null; heightIn: number | null; packSize: number } | undefined): number | null {
+  const box = product ? boxCbm(product) : null;
+  return box === null ? null : box / product!.packSize;
+}
+
 export type OwnLine = { productId: number; qty: number; costUsd: number; cbm: number | null };
 export type PrivateLabelLine = { name: string; qty: number; cbm: number; weightKg: number; costUsd: number; sellCad: number };
 

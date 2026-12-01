@@ -8,6 +8,8 @@ import { getDb } from "@/db";
 import { inbound, orders, products, purchaseOrders, pushSubscriptions, retailers } from "@/db/schema";
 import { SESSION_COOKIE, sessionToken } from "@/lib/auth";
 import { SUPPLIER_GROUPS } from "@/lib/catalog";
+import { askBusiness, businessSnapshot, type Turn } from "@/lib/connect/ask";
+import { blendedUnitCost, CONTAINERS, planContainer, unitCbm, type PrivateLabelLine } from "@/lib/container";
 import { readerConfigured } from "@/lib/connect/read-order";
 import { addDays, isIsoDate, localDate } from "@/lib/dates";
 import { completeStepManually, runFulfilment } from "@/lib/fulfil";
@@ -16,7 +18,7 @@ import { notify } from "@/lib/notify";
 import { parseAddress } from "@/lib/orders";
 import { liveServices } from "@/lib/services";
 import { importStartingData, parseStartingData } from "@/lib/import";
-import { addMovement, buildResolver, cancelOrder, getOverview, mapTitle, receiveInbound, recordOrder, setSetting } from "@/lib/inventory";
+import { addMovement, buildResolver, cancelOrder, getOverview, mapTitle, receiveInbound, recordOrder, setSetting, stockByProduct } from "@/lib/inventory";
 import { applyStocktake, compareCounts, parseCountReport, type Comparison } from "@/lib/reconcile";
 import { shopifyConfigured, syncShopify } from "@/lib/shopify";
 
@@ -394,6 +396,8 @@ export async function saveProductDetails(_: Result, form: FormData): Promise<Res
     .update(products)
     .set({
       wholesaleCents: dollars(text(form, "wholesale")),
+      costUsdCents: dollars(text(form, "costUsd")),
+      unitCostCents: dollars(text(form, "unitCost")),
       maxLabelCents: dollars(text(form, "maxLabel")),
       weightLb: size("weightLb"),
       lengthIn: size("lengthIn"),
@@ -452,44 +456,72 @@ export async function createPurchaseOrder(form: FormData): Promise<void> {
   const db = getDb();
   const today = localDate();
   const { rows, settings } = await getOverview(db, today);
-  const lines = rows.filter((r) => r.product.supplierGroup === group && r.forecast.suggestedQty > 0).map((r) => ({ productId: r.product.id, qty: r.forecast.suggestedQty }));
+  const lines = rows
+    .filter((r) => r.product.supplierGroup === group && r.forecast.suggestedQty > 0)
+    .map((r) => ({ productId: r.product.id, qty: r.forecast.suggestedQty, costUsd: (r.product.costUsdCents ?? 0) / 100 }));
+  const duty = { mattress: settings.dutyMattressPercent, pillow: settings.dutyPillowPercent, sleepkit: settings.dutySleepkitPercent }[supplier.key];
   const [po] = await db
     .insert(purchaseOrders)
-    .values({ supplierGroup: group, title: `${supplier.name} order, ${today}`, lines: JSON.stringify(lines), createdOn: today, eta: addDays(today, settings.leadTimeDays), containerUnits: group === "mattress" ? settings.containerUnits : null })
+    .values({
+      supplierGroup: group,
+      title: `${supplier.name} order, ${today}`,
+      lines: JSON.stringify(lines),
+      createdOn: today,
+      eta: addDays(today, settings.leadTimeDays),
+      capacityCbm: CONTAINERS[1].cbm,
+      fxRate: settings.fxRate,
+      dutyPercent: duty,
+    })
     .returning();
   redirect(`/incoming/${po.id}`);
 }
 
+const amount = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0);
+
 export async function savePurchaseOrder(_: Result, form: FormData): Promise<Result> {
   const id = wholeNumber(text(form, "id"));
   if (id === null) return fail("Unknown order.");
-  let lines: { productId: number; qty: number }[];
+  let lines: { productId: number; qty: number; costUsd: number }[];
+  let plLines: PrivateLabelLine[];
   try {
-    lines = (JSON.parse(text(form, "lines")) as { productId: number; qty: number }[]).filter((l) => Number.isInteger(l.productId) && Number.isInteger(l.qty) && l.qty > 0);
+    lines = (JSON.parse(text(form, "lines")) as { productId: number; qty: number; costUsd: number }[])
+      .filter((l) => Number.isInteger(l.productId) && Number.isInteger(l.qty) && l.qty > 0)
+      .map((l) => ({ productId: l.productId, qty: l.qty, costUsd: amount(l.costUsd) }));
+    plLines = (JSON.parse(text(form, "plLines")) as PrivateLabelLine[])
+      .filter((l) => typeof l.name === "string" && l.name.trim())
+      .map((l) => ({ name: l.name.trim(), qty: Math.round(amount(l.qty)), cbm: amount(l.cbm), weightKg: amount(l.weightKg), costUsd: amount(l.costUsd), sellCad: amount(l.sellCad) }));
   } catch {
     return fail("Could not read the order lines.");
   }
   const eta = text(form, "eta");
   if (eta && !isIsoDate(eta)) return fail("The arrival date is not valid.");
+  const fxRate = Number(text(form, "fxRate"));
+  if (!Number.isFinite(fxRate) || fxRate <= 0) return fail("Enter the US dollar exchange rate, for example 1.40.");
   const db = getDb();
   const [po] = await db.select().from(purchaseOrders).where(eq(purchaseOrders.id, id));
   if (!po || po.status !== "draft") return fail("This order has already been placed and can no longer be edited.");
+  const title = text(form, "title") || po.title;
   await db
     .update(purchaseOrders)
     .set({
-      title: text(form, "title") || po.title,
+      title,
       anchorCustomer: text(form, "anchorCustomer") || null,
-      anchorUnits: Math.max(0, wholeNumber(text(form, "anchorUnits")) ?? 0),
-      containerUnits: wholeNumber(text(form, "containerUnits")),
+      anchorUnits: plLines.reduce((sum, l) => sum + l.qty, 0),
+      capacityCbm: amount(Number(text(form, "capacityCbm"))),
+      fxRate,
+      dutyPercent: amount(Number(text(form, "dutyPercent"))),
+      freightCents: dollars(text(form, "freight")) ?? 0,
+      otherCents: dollars(text(form, "other")) ?? 0,
       eta: eta || null,
       note: text(form, "note") || null,
       lines: JSON.stringify(lines),
+      plLines: JSON.stringify(plLines),
     })
     .where(eq(purchaseOrders.id, id));
 
   if (text(form, "intent") === "place") {
-    if (lines.length === 0) return fail("Add at least one item before placing the order.");
-    await db.insert(inbound).values(lines.map((l) => ({ productId: l.productId, qty: l.qty, eta: eta || null, note: text(form, "title") || po.title, poId: id })));
+    if (lines.length === 0) return fail("Add at least one LOAFY item before placing the order.");
+    await db.insert(inbound).values(lines.map((l) => ({ productId: l.productId, qty: l.qty, eta: eta || null, note: title, poId: id })));
     await db.update(purchaseOrders).set({ status: "ordered", orderedOn: localDate() }).where(eq(purchaseOrders.id, id));
     await stockChanged();
     return done("Marked as ordered. These units now count as incoming stock.");
@@ -498,11 +530,29 @@ export async function savePurchaseOrder(_: Result, form: FormData): Promise<Resu
   return done("Saved.");
 }
 
+/** Adds a received supplier order to stock and blends its landed cost into each item's unit cost. */
 export async function receivePurchaseOrder(form: FormData): Promise<void> {
   const id = wholeNumber(text(form, "id"));
   if (id === null) return;
   const db = getDb();
   const today = localDate();
+  const [po] = await db.select().from(purchaseOrders).where(eq(purchaseOrders.id, id));
+  if (!po || po.status !== "ordered") return;
+
+  const all = new Map((await db.select().from(products)).map((p) => [p.id, p]));
+  const stock = await stockByProduct(db);
+  const own = (JSON.parse(po.lines) as { productId: number; qty: number; costUsd: number }[]).map((l) => ({ ...l, cbm: unitCbm(all.get(l.productId)) }));
+  const plan = planContainer({ own, privateLabel: [], capacityCbm: 0, fxRate: po.fxRate ?? 1, dutyPercent: po.dutyPercent ?? 0, gstPercent: 0, freightCad: po.freightCents / 100, otherCad: po.otherCents / 100 });
+  for (const line of own) {
+    const product = all.get(line.productId);
+    const landed = plan.landed.find((l) => l.productId === line.productId);
+    // An item entered without a purchase price keeps the cost it already has.
+    if (!product || !landed || line.costUsd <= 0) continue;
+    await db
+      .update(products)
+      .set({ unitCostCents: blendedUnitCost(stock.get(product.id) ?? 0, product.unitCostCents, line.qty, landed.unitCad * 100), costUsdCents: Math.round(line.costUsd * 100) })
+      .where(eq(products.id, product.id));
+  }
   for (const row of await db.select().from(inbound).where(and(eq(inbound.poId, id), isNull(inbound.receivedOn)))) {
     await receiveInbound(db, row.id, today);
   }
@@ -515,4 +565,31 @@ export async function deletePurchaseOrder(form: FormData): Promise<void> {
   if (id === null) return;
   await getDb().delete(purchaseOrders).where(and(eq(purchaseOrders.id, id), eq(purchaseOrders.status, "draft")));
   redirect("/incoming");
+}
+
+// -------------------------------------------------------------------- ask
+
+export async function askQuestion(conversation: Turn[]): Promise<{ ok: boolean; answer: string }> {
+  if (!readerConfigured()) return { ok: false, answer: "The assistant is not connected yet. It needs an Anthropic API key (see the README)." };
+  const turns = conversation.filter((t) => (t.role === "user" || t.role === "assistant") && typeof t.content === "string" && t.content.trim()).slice(-20);
+  if (turns.length === 0 || turns[turns.length - 1].role !== "user") return { ok: false, answer: "Ask a question first." };
+  try {
+    return { ok: true, answer: await askBusiness(await businessSnapshot(getDb(), localDate()), turns) };
+  } catch (error) {
+    return { ok: false, answer: describe(error) };
+  }
+}
+
+export async function saveImportSettings(_: Result, form: FormData): Promise<Result> {
+  const fx = Number(text(form, "fxRate"));
+  if (!Number.isFinite(fx) || fx <= 0 || fx > 5) return fail("Enter the exchange rate as Canadian dollars per US dollar, for example 1.40.");
+  const duties = ["dutyMattressPercent", "dutyPillowPercent", "dutySleepkitPercent"] as const;
+  const values = duties.map((name) => Number(text(form, name)));
+  if (values.some((v) => !Number.isFinite(v) || v < 0 || v > 100)) return fail("Duty rates must be between 0 and 100%.");
+  const db = getDb();
+  await setSetting(db, "fxRate", fx);
+  for (const [i, name] of duties.entries()) await setSetting(db, name, values[i]);
+  await setSetting(db, "ordersAddress", text(form, "ordersAddress"));
+  revalidatePath("/", "layout");
+  return done("Saved.");
 }
