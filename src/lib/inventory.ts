@@ -76,6 +76,14 @@ export type AppSettings = ForecastSettings & {
   invoiceNote: string;
   /** Where labels ship from, as JSON (see Address in lib/orders). */
   shipFrom: string;
+  /** An address retailers send orders to; anything sent there is read as a possible order. */
+  ordersAddress: string;
+  /** Import duty on each supplier's goods, as a percentage of purchase cost. */
+  dutyMattressPercent: number;
+  dutyPillowPercent: number;
+  dutySleepkitPercent: number;
+  /** Canadian dollars per US dollar, as the starting point for new supplier orders. */
+  fxRate: number;
 };
 
 const NUMERIC_KEYS = [
@@ -88,8 +96,12 @@ const NUMERIC_KEYS = [
   "shippingMarkupPercent",
   "shippingMarkupMinCents",
   "taxPercent",
+  "dutyMattressPercent",
+  "dutyPillowPercent",
+  "dutySleepkitPercent",
+  "fxRate",
 ] as const;
-const TEXT_KEYS = ["warehouseEmail", "invoiceNote", "shipFrom"] as const;
+const TEXT_KEYS = ["warehouseEmail", "invoiceNote", "shipFrom", "ordersAddress"] as const;
 
 export async function getSettings(db: Db): Promise<AppSettings> {
   const stored = new Map((await db.select().from(settings)).map((r) => [r.key, r.value]));
@@ -97,7 +109,7 @@ export async function getSettings(db: Db): Promise<AppSettings> {
     ...DEFAULT_SETTINGS,
     trackingStart: stored.get("trackingStart") ?? null,
     shopifyLastSync: stored.get("shopifyLastSync") ?? null,
-    defaultMaxLabelCents: 12000,
+    defaultMaxLabelCents: 10000,
     shippingMarkupPercent: 30,
     shippingMarkupMinCents: 1500,
     taxPercent: 5,
@@ -105,6 +117,11 @@ export async function getSettings(db: Db): Promise<AppSettings> {
     warehouseEmail: "",
     invoiceNote: "",
     shipFrom: "",
+    ordersAddress: "",
+    dutyMattressPercent: 8.5,
+    dutyPillowPercent: 14,
+    dutySleepkitPercent: 0,
+    fxRate: 1.4,
   };
   for (const key of NUMERIC_KEYS) {
     const value = Number(stored.get(key));
@@ -212,7 +229,7 @@ export async function addMovement(
 }
 
 export type NewOrder = {
-  channel: "shopify" | "retail" | "manual";
+  channel: "shopify" | "retail" | "manual" | "private_label" | "other";
   ref: string;
   customer?: string | null;
   orderedOn: string;
@@ -225,10 +242,24 @@ export type NewOrder = {
   retailerId?: number | null;
   shipTo?: string | null;
   source?: string | null;
+  /** Product sales before tax and shipping, when known. Retailer orders default to wholesale prices. */
+  revenueCents?: number | null;
+  shippingRevenueCents?: number | null;
+  invoice?: { id?: string | null; number?: string | null; totalCents?: number | null; paidOn?: string | null; squareOrderId?: string | null };
 };
 
 /** Stores an order once. Returns its id, or null when that channel + reference is already recorded. */
 export async function recordOrder(db: Db, order: NewOrder, resolve: (label: string) => Resolution): Promise<number | null> {
+  const priced = new Map((await db.select().from(products)).map((p) => [p.id, p]));
+  const matched = order.lines
+    .filter((l) => Number.isInteger(l.qty) && l.qty > 0)
+    .map((l) => ({ line: l, match: resolve(l.title) }))
+    .map(({ line, match }) => ({ line, match, qty: line.qty * match.multiplier, product: match.productId === null ? undefined : priced.get(match.productId) }));
+  const stocked = matched.filter((m) => m.product);
+  // Cost of goods is fixed now, at today's landed cost, so later cost changes do not rewrite past profit.
+  const costCents = stocked.some((m) => m.product!.unitCostCents === null) ? null : stocked.reduce((sum, m) => sum + m.qty * m.product!.unitCostCents!, 0);
+  const atWholesale = order.channel !== "retail" || stocked.some((m) => m.product!.wholesaleCents === null) ? null : stocked.reduce((sum, m) => sum + m.qty * m.product!.wholesaleCents!, 0);
+
   return db.transaction(async (tx) => {
     const [created] = await tx
       .insert(orders)
@@ -242,15 +273,20 @@ export async function recordOrder(db: Db, order: NewOrder, resolve: (label: stri
         retailerId: order.retailerId ?? null,
         shipTo: order.shipTo ?? null,
         source: order.source ?? null,
+        revenueCents: order.revenueCents ?? atWholesale,
+        shippingRevenueCents: order.shippingRevenueCents ?? null,
+        costCents: stocked.length > 0 ? costCents : null,
+        invoiceId: order.invoice?.id ?? null,
+        invoiceNumber: order.invoice?.number ?? null,
+        invoiceTotalCents: order.invoice?.totalCents ?? null,
+        paidOn: order.invoice?.paidOn ?? null,
+        squareOrderId: order.invoice?.squareOrderId ?? null,
       })
       .onConflictDoNothing()
       .returning({ id: orders.id });
     if (!created) return null;
 
-    for (const line of order.lines) {
-      if (!Number.isInteger(line.qty) || line.qty <= 0) continue;
-      const match = resolve(line.title);
-      const qty = line.qty * match.multiplier;
+    for (const { line, match, qty } of matched) {
       await tx.insert(orderLines).values({
         orderId: created.id,
         productId: match.productId,

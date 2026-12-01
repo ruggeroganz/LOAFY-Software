@@ -56,7 +56,14 @@ export function invoiceBody(invoice: InvoiceRequest, locationId: string, orderId
   };
 }
 
-type Invoice = { id: string; version: number; invoice_number?: string; public_url?: string; status?: string };
+type Invoice = {
+  id: string;
+  version: number;
+  invoice_number?: string;
+  public_url?: string;
+  status?: string;
+  payment_requests?: { computed_amount_money?: { amount: number } }[];
+};
 
 export const squareInvoicer: NonNullable<Services["invoicer"]> = {
   async create(request) {
@@ -69,12 +76,32 @@ export const squareInvoicer: NonNullable<Services["invoicer"]> = {
         idempotency_key: key("publish", request.customerId, request.reference),
       }));
     }
-    return { id: invoice.id, number: invoice.invoice_number ?? null, url: invoice.public_url ?? null };
+    return {
+      id: invoice.id,
+      number: invoice.invoice_number ?? null,
+      url: invoice.public_url ?? null,
+      orderId: order.id,
+      totalCents: invoice.payment_requests?.[0]?.computed_amount_money?.amount ?? null,
+    };
   },
 };
 
-/** Whether Square shows the invoice as paid. Retailers pay by e-transfer, so this is marked in Square by hand. */
-export async function invoiceIsPaid(invoiceId: string): Promise<boolean> {
-  const { invoice } = await square<{ invoice: Invoice }>("GET", `/invoices/${invoiceId}`);
-  return invoice.status === "PAID";
+export function externalPaymentBody(squareOrderId: string, amountCents: number, locationId: string) {
+  return {
+    idempotency_key: key("etransfer", squareOrderId),
+    source_id: "EXTERNAL",
+    amount_money: money(amountCents),
+    order_id: squareOrderId,
+    location_id: locationId,
+    external_details: { type: "BANK_TRANSFER", source: "Interac e-Transfer" },
+  };
+}
+
+/**
+ * Records in Square that an invoice was paid by e-transfer, outside Square.
+ * Not yet confirmed against a live account: if Square refuses, the invoice is
+ * still marked paid in this app and the owner is told to mark it in Square.
+ */
+export async function recordExternalPayment(squareOrderId: string, amountCents: number): Promise<void> {
+  await square("POST", "/payments", externalPaymentBody(squareOrderId, amountCents, process.env.SQUARE_LOCATION_ID!));
 }

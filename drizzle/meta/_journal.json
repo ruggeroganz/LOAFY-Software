@@ -15,6 +15,13 @@
       "when": 1796138607496,
       "tag": "0001_flowery_titanium_man",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796140953348,
+      "tag": "0002_sloppy_fallen_one",
+      "breakpoints": true
     }
   ]
 }

@@ -1,10 +1,11 @@
 import { eq } from "drizzle-orm";
 import type { Db } from "@/db";
 import { inboxSeen, orders, products, retailers } from "@/db/schema";
-import { recentEmailsFrom } from "./connect/google";
+import type { InboxEmail } from "./connect/google";
 import { readOrder, type ReadOrderResult } from "./connect/read-order";
-import { buildResolver, recordOrder } from "./inventory";
+import { buildResolver, getSettings, recordOrder } from "./inventory";
 import { parseAddress } from "./orders";
+import { applyEtransfer, parseEtransfer, type Etransfer, type PaymentMatch } from "./payments";
 
 type Reader = (message: string, context: { catalogue: { sku: string; name: string }[]; retailers: string[] }) => Promise<ReadOrderResult>;
 
@@ -54,27 +55,48 @@ export async function draftOrderFromMessage(db: Db, message: string, today: stri
   return { orderId };
 }
 
-/** Looks for new emails from known retailers and drafts an order from each one that is an order. */
+export type InboxHooks = {
+  onNewOrder: (orderId: number, from: string) => Promise<void>;
+  onPayment: (payment: Etransfer, match: PaymentMatch) => Promise<void>;
+};
+
+/**
+ * Goes through new inbox mail once. E-transfer deposit notices are matched to
+ * unpaid invoices. Mail from a known retailer, or sent to the orders address,
+ * is read as a possible order. Everything else is left alone and never sent
+ * to the order reader.
+ */
 export async function processInbox(
   db: Db,
   today: string,
-  onNewOrder: (orderId: number, from: string) => Promise<void>,
-  fetchEmails = recentEmailsFrom,
+  hooks: InboxHooks,
+  fetchEmails: () => Promise<InboxEmail[]>,
   read: Reader = readOrder,
-): Promise<{ checked: number; drafted: number }> {
-  const senders = (await db.select().from(retailers)).flatMap((r) => r.emails.split(",").map((e) => e.trim()).filter(Boolean));
+): Promise<{ checked: number; drafted: number; payments: number }> {
+  const senders = new Set((await db.select().from(retailers)).flatMap((r) => r.emails.split(",").map((e) => e.trim().toLowerCase()).filter(Boolean)));
+  const ordersAddress = (await getSettings(db)).ordersAddress.trim().toLowerCase();
   const seen = new Set((await db.select().from(inboxSeen)).map((r) => r.messageId));
-  let checked = 0;
-  let drafted = 0;
-  for (const email of await fetchEmails(senders)) {
+  const result = { checked: 0, drafted: 0, payments: 0 };
+
+  for (const email of await fetchEmails()) {
     if (seen.has(email.id)) continue;
-    checked += 1;
-    const result = await draftOrderFromMessage(db, `From: ${email.from}\nSubject: ${email.subject}\n\n${email.text}`, today, read, `Email ${email.id}`);
-    await db.insert(inboxSeen).values({ messageId: email.id, outcome: result.orderId ? "order" : "skipped" }).onConflictDoNothing();
-    if (result.orderId) {
-      drafted += 1;
-      await onNewOrder(result.orderId, email.from);
+    result.checked += 1;
+    let outcome = "ignored";
+    const payment = parseEtransfer(email);
+    if (payment) {
+      const match = await applyEtransfer(db, payment, today);
+      await hooks.onPayment(payment, match);
+      outcome = match.outcome === "paid" ? "payment" : "payment-unmatched";
+      result.payments += 1;
+    } else if (senders.has(email.from.toLowerCase()) || (ordersAddress && email.to.some((t) => t.toLowerCase() === ordersAddress))) {
+      const draft = await draftOrderFromMessage(db, `From: ${email.fromName} <${email.from}>\nSubject: ${email.subject}\n\n${email.text}`, today, read, `Email ${email.id.slice(-12)}`);
+      outcome = draft.orderId ? "order" : "not-order";
+      if (draft.orderId) {
+        result.drafted += 1;
+        await hooks.onNewOrder(draft.orderId, email.fromName || email.from);
+      }
     }
+    await db.insert(inboxSeen).values({ messageId: email.id, outcome }).onConflictDoNothing();
   }
-  return { checked, drafted };
+  return result;
 }

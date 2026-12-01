@@ -28,7 +28,7 @@ export type Services = {
     book(from: Address, to: Address, packages: Package[], rate: Rate, reference: string): Promise<Booked>;
   };
   mailer?: { send(message: { to: string; subject: string; text: string; attachments?: Attachment[] }): Promise<void> };
-  invoicer?: { create(invoice: InvoiceRequest): Promise<{ id: string; number: string | null; url: string | null }> };
+  invoicer?: { create(invoice: InvoiceRequest): Promise<{ id: string; number: string | null; url: string | null; orderId?: string | null; totalCents?: number | null }> };
   storefront?: { fulfil(orderName: string, tracking: { number: string; company: string | null; url: string | null }): Promise<void> };
   fetchLabel?: (url: string) => Promise<Uint8Array>;
   notify: (title: string, body: string, orderId: number) => Promise<void>;
@@ -91,7 +91,7 @@ async function bookLabel(db: Db, order: Order, lines: Line[], settings: AppSetti
       labelUrl: booked.labelUrl,
       shipmentId: booked.shipmentId,
       labelCostCents: booked.costCents,
-      shippingChargeCents: shippingCharge(booked.costCents, settings),
+      shippingChargeCents: shippingCharge(booked.costCents, settings, order.id),
     })
     .where(eq(orders.id, order.id));
 }
@@ -145,7 +145,14 @@ async function bill(db: Db, order: Order, lines: Line[], settings: AppSettings, 
   });
   await db
     .update(orders)
-    .set({ billingStep: "done", invoiceId: invoice.id, invoiceNumber: invoice.number, invoiceUrl: invoice.url })
+    .set({
+      billingStep: "done",
+      invoiceId: invoice.id,
+      invoiceNumber: invoice.number,
+      invoiceUrl: invoice.url,
+      squareOrderId: invoice.orderId ?? null,
+      invoiceTotalCents: invoice.totalCents ?? null,
+    })
     .where(eq(orders.id, order.id));
 }
 
@@ -202,7 +209,7 @@ export async function completeStepManually(
           carrier: details.carrier || null,
           tracking: details.tracking || null,
           labelCostCents: details.labelCostCents ?? null,
-          shippingChargeCents: details.labelCostCents !== undefined ? shippingCharge(details.labelCostCents, settings) : null,
+          shippingChargeCents: details.labelCostCents !== undefined ? shippingCharge(details.labelCostCents, settings, orderId) : null,
         }
       : step === "warehouse"
         ? { warehouseStep: "done" }

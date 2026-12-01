@@ -4,9 +4,8 @@ import { PageHeader } from "@/components/ui";
 import { getSettings } from "@/lib/inventory";
 import { shopifyConfigured } from "@/lib/shopify";
 import { freightcomConfigured } from "@/lib/connect/freightcom";
-import { gmailConfigured } from "@/lib/connect/google";
+import { mailConfigured } from "@/lib/services";
 import { readerConfigured } from "@/lib/connect/read-order";
-import { sheetConfigured } from "@/lib/connect/sheet";
 import { squareConfigured } from "@/lib/connect/square";
 import { FulfilmentForm, ImportForm, PushButton, SettingsForm } from "./forms";
 
@@ -17,10 +16,9 @@ export default async function SettingsPage() {
   const connections: [string, boolean, string][] = [
     ["Shopify", shopifyConfigured(), "Brings in website orders and sends tracking back"],
     ["Freightcom", freightcomConfigured(), "Quotes and books shipping labels"],
-    ["Gmail", gmailConfigured(), "Emails the warehouse and reads retailer orders"],
+    ["Email", mailConfigured(), "Emails the warehouse, reads retailer orders and e-transfer notices"],
     ["Square", squareConfigured(), "Creates retailer invoices"],
     ["Order reader", readerConfigured(), "Reads pasted or emailed orders into drafts"],
-    ["Stock sheet", sheetConfigured(), "Keeps the Google Sheet in step with stock"],
   ];
   return (
     <div className="mx-auto max-w-3xl space-y-4">

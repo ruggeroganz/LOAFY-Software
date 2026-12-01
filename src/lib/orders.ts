@@ -38,11 +38,22 @@ export function money(cents: number): string {
   return new Intl.NumberFormat("en-CA", { style: "currency", currency: "CAD" }).format(cents / 100);
 }
 
-/** What a retailer is billed for shipping: the label cost marked up, rounded up to a whole dollar. */
-export function shippingCharge(labelCostCents: number, settings: Pick<AppSettings, "shippingMarkupPercent" | "shippingMarkupMinCents">): number {
-  const byPercent = labelCostCents * (1 + settings.shippingMarkupPercent / 100);
-  const byMinimum = labelCostCents + settings.shippingMarkupMinCents;
-  return Math.ceil(Math.max(byPercent, byMinimum) / 100) * 100;
+/**
+ * What a retailer is billed for shipping: the label cost marked up, landing on
+ * an uneven amount such as $90.87 rather than a round dollar figure. The cents
+ * are fixed per order, so the same order always gets the same charge.
+ */
+export function shippingCharge(
+  labelCostCents: number,
+  settings: Pick<AppSettings, "shippingMarkupPercent" | "shippingMarkupMinCents">,
+  orderId: number,
+): number {
+  const target = Math.max(labelCostCents * (1 + settings.shippingMarkupPercent / 100), labelCostCents + settings.shippingMarkupMinCents);
+  // 11 to 98 cents, never ending in 0 or 5.
+  let cents = 11 + ((orderId * 37 + 13) % 88);
+  if (cents % 5 === 0) cents += 1;
+  const charge = Math.floor(target / 100) * 100 + cents;
+  return charge >= target ? charge : charge + 100;
 }
 
 export type EmailLine = { sku: string; name: string; qty: number };

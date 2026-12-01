@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 /** One row per sellable item, identified by its one official SKU. */
 export const products = sqliteTable("products", {
@@ -13,7 +13,10 @@ export const products = sqliteTable("products", {
   supplierGroup: text("supplier_group").notNull(),
   /** Units per supplier carton; suggested orders round up to whole cartons. */
   packSize: integer("pack_size").notNull().default(1),
+  /** Landed cost per unit in CAD: purchase price, duty and freight. Updated when a supplier order is received. */
   unitCostCents: integer("unit_cost_cents"),
+  /** What the supplier charges per unit, in US cents. */
+  costUsdCents: integer("cost_usd_cents"),
   /** False for samples, banners and discontinued items: never suggest a reorder. */
   reorder: integer({ mode: "boolean" }).notNull().default(true),
   sort: integer().notNull().default(0),
@@ -93,6 +96,15 @@ export const orders = sqliteTable(
     invoiceNumber: text("invoice_number"),
     invoiceUrl: text("invoice_url"),
     paidOn: text("paid_on"),
+    /** Invoice total including tax, for matching incoming payments. */
+    invoiceTotalCents: integer("invoice_total_cents"),
+    squareOrderId: text("square_order_id"),
+    /** Product sales before tax and shipping. */
+    revenueCents: integer("revenue_cents"),
+    /** Shipping charged to the customer, for orders not fulfilled through the app. */
+    shippingRevenueCents: integer("shipping_revenue_cents"),
+    /** Landed cost of the goods sold, fixed when the order was recorded. */
+    costCents: integer("cost_cents"),
   },
   (t) => [uniqueIndex("orders_channel_ref").on(t.channel, t.ref), index("orders_status").on(t.status)],
 );
@@ -159,8 +171,18 @@ export const purchaseOrders = sqliteTable("purchase_orders", {
   containerUnits: integer("container_units"),
   eta: text(),
   note: text(),
-  /** Planned lines while in draft, as JSON [{productId, qty}]. Becomes inbound rows when ordered. */
+  /** Planned lines, as JSON [{productId, qty, costUsd}]. Become inbound rows when ordered. */
   lines: text().notNull().default("[]"),
+  /** The private-label customer's items, as JSON (see PrivateLabelLine in lib/container). */
+  plLines: text("pl_lines").notNull().default("[]"),
+  /** Usable space in the container, in cubic metres. */
+  capacityCbm: real("capacity_cbm"),
+  /** Canadian dollars per US dollar for this order. */
+  fxRate: real("fx_rate"),
+  dutyPercent: real("duty_percent"),
+  /** Freight and other import costs LOAFY pays on its own goods, in CAD cents. */
+  freightCents: integer("freight_cents").notNull().default(0),
+  otherCents: integer("other_cents").notNull().default(0),
   createdOn: text("created_on").notNull(),
   orderedOn: text("ordered_on"),
 });

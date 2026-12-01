@@ -9,7 +9,6 @@ import { inbound, orders, products, purchaseOrders, pushSubscriptions, retailers
 import { SESSION_COOKIE, sessionToken } from "@/lib/auth";
 import { SUPPLIER_GROUPS } from "@/lib/catalog";
 import { readerConfigured } from "@/lib/connect/read-order";
-import { sheetConfigured, syncStockSheet } from "@/lib/connect/sheet";
 import { addDays, isIsoDate, localDate } from "@/lib/dates";
 import { completeStepManually, runFulfilment } from "@/lib/fulfil";
 import { draftOrderFromMessage } from "@/lib/inbox";
@@ -251,16 +250,9 @@ const dollars = (value: string): number | null => {
   return value !== "" && Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : null;
 };
 
-/** Refreshes every page and, when the stock sheet is connected, mirrors the new numbers to it. */
+/** Refreshes every page after stock or an order changed. */
 async function stockChanged(): Promise<void> {
   revalidatePath("/", "layout");
-  if (!sheetConfigured()) return;
-  const db = getDb();
-  try {
-    await syncStockSheet((await getOverview(db, localDate())).rows, new Date().toISOString());
-  } catch (error) {
-    await notify(db, "Stock sheet not updated", describe(error));
-  }
 }
 
 export async function createOrder(_: Result, form: FormData): Promise<Result> {

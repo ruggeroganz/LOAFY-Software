@@ -76,18 +76,25 @@ function plainText(part: Part | undefined): string {
   return (part.parts ?? []).map(plainText).filter(Boolean).join("\n");
 }
 
-export type InboxEmail = { id: string; from: string; subject: string; text: string };
+export type InboxEmail = { id: string; from: string; fromName: string; to: string[]; subject: string; text: string };
 
-/** Recent emails from the given senders. */
-export async function recentEmailsFrom(senders: string[], days = 7): Promise<InboxEmail[]> {
-  if (senders.length === 0) return [];
-  const q = `from:(${senders.join(" OR ")}) newer_than:${days}d -in:sent`;
-  const list = await gmail<{ messages?: { id: string }[] }>(`messages?maxResults=25&q=${encodeURIComponent(q)}`);
+const address = (headerValue: string) => (headerValue.match(/<([^>]+)>/)?.[1] ?? headerValue).trim().toLowerCase();
+
+/** Everything that arrived in the inbox over the last few days. */
+export async function recentGmailEmails(days = 7): Promise<InboxEmail[]> {
+  const list = await gmail<{ messages?: { id: string }[] }>(`messages?maxResults=50&q=${encodeURIComponent(`in:inbox newer_than:${days}d`)}`);
   const emails: InboxEmail[] = [];
   for (const { id } of list.messages ?? []) {
     const message = await gmail<Message>(`messages/${id}?format=full`);
     const find = (name: string) => message.payload?.headers?.find((h) => h.name.toLowerCase() === name)?.value ?? "";
-    emails.push({ id, from: find("from"), subject: find("subject"), text: plainText(message.payload) });
+    emails.push({
+      id,
+      from: address(find("from")),
+      fromName: find("from").replace(/<[^>]+>/, "").replace(/"/g, "").trim(),
+      to: find("to").split(",").map(address).filter(Boolean),
+      subject: find("subject"),
+      text: plainText(message.payload),
+    });
   }
   return emails;
 }

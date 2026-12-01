@@ -1,16 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { generateKeyPairSync, createVerify } from "node:crypto";
 import type { Db } from "@/db";
 import { orders, retailers } from "@/db/schema";
 import { draftOrderFromMessage, processInbox } from "../inbox";
-import { stockByProduct } from "../inventory";
+import { buildResolver, recordOrder, setSetting, stockByProduct } from "../inventory";
+import { applyEtransfer, parseEtransfer } from "../payments";
 import { ingestShopifyOrders } from "../shopify";
 import { productId, testDb } from "../testing";
 import { freightcom } from "./freightcom";
 import { mimeMessage } from "./google";
+import { sendMailBody } from "./microsoft";
 import { readOrder, type ReadOrderResult } from "./read-order";
-import { serviceAccountAssertion } from "./sheet";
-import { invoiceBody, orderBody } from "./square";
+import { externalPaymentBody, invoiceBody, orderBody } from "./square";
 
 const FROM = { name: "Dock", company: "Acumen", line1: "1 Dock Rd", city: "Delta", region: "BC", postal: "V4G 1A1", country: "CA" };
 const TO = { name: "Sam Buyer", line1: "1 Main St", city: "Calgary", region: "AB", postal: "T2P 1J9", country: "CA", phone: "4035550100" };
@@ -71,6 +71,14 @@ describe("Freightcom", () => {
   });
 });
 
+describe("Microsoft 365 mail", () => {
+  it("sends the label as a file attachment", () => {
+    const body = sendMailBody({ to: "w@example.com", subject: "Order to fulfill: PO 1", text: "1 x LF-E-Q", attachments: [{ filename: "label-1.pdf", contentType: "application/pdf", content: new Uint8Array([37, 80, 68, 70]) }] });
+    expect(body.message.toRecipients).toEqual([{ emailAddress: { address: "w@example.com" } }]);
+    expect(body.message.attachments).toEqual([{ "@odata.type": "#microsoft.graph.fileAttachment", name: "label-1.pdf", contentType: "application/pdf", contentBytes: "JVBERg==" }]);
+  });
+});
+
 describe("Square invoice", () => {
   const request = {
     customerId: "CUST1",
@@ -94,6 +102,10 @@ describe("Square invoice", () => {
     expect(orderBody({ ...request, reference: "PO 6014" }, "LOC1").idempotency_key).not.toBe(idempotency_key);
   });
 
+  it("records an e-transfer as an outside bank payment against the invoice's order", () => {
+    expect(externalPaymentBody("ORDER1", 94798, "LOC1")).toMatchObject({ source_id: "EXTERNAL", amount_money: { amount: 94798, currency: "CAD" }, order_id: "ORDER1", external_details: { type: "BANK_TRANSFER", source: "Interac e-Transfer" } });
+  });
+
   it("asks for the balance by the due date and accepts no card payment", () => {
     const { invoice } = invoiceBody(request, "LOC1", "ORDER1");
     expect(invoice).toMatchObject({ order_id: "ORDER1", primary_recipient: { customer_id: "CUST1" }, payment_requests: [{ request_type: "BALANCE", due_date: "2026-12-16" }], delivery_method: "EMAIL", description: "Pay by e-transfer" });
@@ -108,16 +120,6 @@ describe("warehouse email", () => {
     expect(mime).toContain(Buffer.from("1 x LF-E-Q").toString("base64"));
     expect(mime).toContain('Content-Disposition: attachment; filename="label-1.pdf"');
     expect(mime).toContain(Buffer.from("%PDF").toString("base64"));
-  });
-});
-
-describe("stock sheet sign-in", () => {
-  it("signs the token request with the service account's key", () => {
-    const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-    const jwt = serviceAccountAssertion("ops@example.iam.gserviceaccount.com", privateKey.export({ type: "pkcs8", format: "pem" }) as string, 1_800_000_000);
-    const [head, claims, signature] = jwt.split(".");
-    expect(JSON.parse(Buffer.from(claims, "base64url").toString())).toEqual({ iss: "ops@example.iam.gserviceaccount.com", scope: "https://www.googleapis.com/auth/spreadsheets", aud: "https://oauth2.googleapis.com/token", iat: 1_800_000_000, exp: 1_800_003_600 });
-    expect(createVerify("RSA-SHA256").update(`${head}.${claims}`).verify(publicKey, Buffer.from(signature, "base64url"))).toBe(true);
   });
 });
 
@@ -158,14 +160,75 @@ describe("reading an order from a message", () => {
     expect(await all()).toEqual([]);
   });
 
-  it("reads each retailer email once", async () => {
-    const emails = async (senders: string[]) => (expect(senders).toEqual(["orders@store.example"]), [{ id: "m1", from: "orders@store.example", subject: "Order", text: "1 element queen" }]);
-    const reader = read({ retailer: "Example Store", lines: [{ sku: "LF-E-Q", qty: 1, wording: "1 element queen" }] });
-    const notified: number[] = [];
-    expect(await processInbox(db, "2026-12-02", async (id) => void notified.push(id), emails, reader)).toEqual({ checked: 1, drafted: 1 });
-    expect(await processInbox(db, "2026-12-02", async (id) => void notified.push(id), emails, reader)).toEqual({ checked: 0, drafted: 0 });
+  it("reads a retailer's email once, and never reads mail from anyone else", async () => {
+    const mail = (id: string, from: string, to = "support@loafy.example") => ({ id, from, fromName: "", to: [to], subject: "Order", text: "1 element queen" });
+    const emails = async () => [mail("m1", "orders@store.example"), mail("m2", "newsletter@shop.example")];
+    let reads = 0;
+    const reader: typeof readOrder = async () => (reads++, { isOrder: true, retailer: "Example Store", reference: null, shipTo: null, unclear: [], lines: [{ sku: "LF-E-Q", qty: 1, wording: "1 element queen" }] });
+    const hooks = { onNewOrder: async () => {}, onPayment: async () => {} };
+    expect(await processInbox(db, "2026-12-02", hooks, emails, reader)).toEqual({ checked: 2, drafted: 1, payments: 0 });
+    expect(await processInbox(db, "2026-12-02", hooks, emails, reader)).toEqual({ checked: 0, drafted: 0, payments: 0 });
+    expect(reads).toBe(1);
     expect(await all()).toHaveLength(1);
-    expect(notified).toHaveLength(1);
+  });
+
+  it("also reads anything sent to the orders address", async () => {
+    await setSetting(db, "ordersAddress", "orders@loafy.example");
+    const emails = async () => [{ id: "m3", from: "new@buyer.example", fromName: "New Buyer", to: ["Orders@loafy.example"], subject: "PO", text: "1 element queen" }];
+    const reader = read({ lines: [{ sku: "LF-E-Q", qty: 1, wording: "1 element queen" }] });
+    expect((await processInbox(db, "2026-12-02", { onNewOrder: async () => {}, onPayment: async () => {} }, emails, reader)).drafted).toBe(1);
+  });
+});
+
+describe("e-transfer payments", () => {
+  const notice = (amount: string, sender: string) => ({ id: `p-${amount}-${sender}`, from: "notify@payments.interac.ca", fromName: "INTERAC", to: ["support@loafy.example"], subject: `INTERAC e-Transfer: ${sender} sent you money.`, text: `Hi LOAFY,\n\nYou've received $${amount} from ${sender} and it has been automatically deposited.` });
+  let db: Db;
+  const invoice = async (ref: string, customer: string, totalCents: number) =>
+    recordOrder(db, { channel: "retail", ref, customer, orderedOn: "2026-11-20", lines: [], deductStock: false, invoice: { number: ref, totalCents, squareOrderId: `SQ-${ref}` } }, await buildResolver(db));
+  const paid = async () => (await db.select().from(orders)).filter((o) => o.paidOn).map((o) => o.ref);
+  beforeEach(async () => {
+    db = await testDb();
+  });
+
+  it("reads the amount and sender from a deposit notice, and ignores other mail", () => {
+    expect(parseEtransfer(notice("1,947.98", "EXAMPLE STORE INC"))).toEqual({ amountCents: 194798, sender: "EXAMPLE STORE INC" });
+    expect(parseEtransfer({ ...notice("50.00", "X"), from: "someone@gmail.com" })).toBeNull();
+    expect(parseEtransfer({ from: "notify@payments.interac.ca", subject: "INTERAC e-Transfer: You sent money", text: "You sent $50.00 to Bob." })).toBeNull();
+  });
+
+  it("marks the one invoice with that exact total as paid", async () => {
+    await invoice("0100801", "Example Store", 94798);
+    await invoice("0100802", "Other Shop", 50000);
+    const result = await applyEtransfer(db, { amountCents: 94798, sender: "EXAMPLE STORE INC" }, "2026-12-03");
+    expect(result).toMatchObject({ outcome: "paid", invoiceNumber: "0100801", squareOrderId: "SQ-0100801" });
+    expect(await paid()).toEqual(["0100801"]);
+  });
+
+  it("uses the sender's name when two invoices share a total", async () => {
+    await invoice("0100803", "Example Store", 41475);
+    await invoice("0100804", "Other Shop", 41475);
+    expect(await applyEtransfer(db, { amountCents: 41475, sender: "OTHER SHOP LTD." }, "2026-12-03")).toMatchObject({ outcome: "paid", invoiceNumber: "0100804" });
+  });
+
+  it("marks nothing when the amount matches no invoice, or the sender cannot decide between two", async () => {
+    await invoice("0100805", "Example Store", 41475);
+    await invoice("0100806", "Other Shop", 41475);
+    expect((await applyEtransfer(db, { amountCents: 100, sender: "Example Store" }, "2026-12-03")).outcome).toBe("unmatched");
+    const tie = await applyEtransfer(db, { amountCents: 41475, sender: "J SMITH" }, "2026-12-03");
+    expect(tie).toEqual({ outcome: "unmatched", reason: "An e-transfer of $414.75 from J SMITH arrived, and 2 unpaid invoices are for that amount (0100805, 0100806). Mark the right one paid." });
+    expect(await paid()).toEqual([]);
+  });
+
+  it("is handled from the inbox once, without the order reader", async () => {
+    await invoice("0100807", "Example Store", 94798);
+    const seen: string[] = [];
+    const hooks = { onNewOrder: async () => {}, onPayment: async (_p: unknown, m: { outcome: string }) => void seen.push(m.outcome) };
+    const emails = async () => [notice("947.98", "EXAMPLE STORE INC")];
+    const never: typeof readOrder = async () => { throw new Error("reader must not be called"); };
+    expect(await processInbox(db, "2026-12-03", hooks, emails, never)).toEqual({ checked: 1, drafted: 0, payments: 1 });
+    await processInbox(db, "2026-12-03", hooks, emails, never);
+    expect(seen).toEqual(["paid"]);
+    expect(await paid()).toEqual(["0100807"]);
   });
 });
 

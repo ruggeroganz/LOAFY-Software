@@ -78,14 +78,17 @@ describe("approving a retailer order", () => {
         customerId: "CUST1",
         reference: "PO 6013",
         lines: [{ name: "Luxe Queen Medium-Plush", qty: 1, unitCents: 60000 }],
-        shippingCents: 9100,
+        shippingCents: expect.any(Number),
         taxPercent: 5,
         dueDate: "2026-12-16",
         note: "Pay by e-transfer",
         send: false,
       },
     ]);
-    expect(await order(id)).toMatchObject({ status: "fulfilled", attention: null, tracking: "TRACK1", labelCostCents: 7000, shippingChargeCents: 9100, invoiceNumber: "0100800" });
+    expect(await order(id)).toMatchObject({ status: "fulfilled", attention: null, tracking: "TRACK1", labelCostCents: 7000, invoiceNumber: "0100800" });
+    // The invoice carries exactly the shipping charge saved on the order.
+    expect(invoices[0].shippingCents).toBe((await order(id)).shippingChargeCents);
+    expect(invoices[0].shippingCents).toBe(shippingCharge(7000, { shippingMarkupPercent: 30, shippingMarkupMinCents: 1500 }, id));
     expect(notices).toEqual([]);
   });
 
@@ -107,7 +110,7 @@ describe("the label price limit", () => {
     expect(invoices).toEqual([]);
     const held = await order(id);
     expect(held.status).toBe("attention");
-    expect(held.attention).toBe("The cheapest label is $180.00 (Canpar Ground) for 1 box. Your limit for this order is $120.00. Nothing has been booked.");
+    expect(held.attention).toBe("The cheapest label is $180.00 (Canpar Ground) for 1 box. Your limit for this order is $100.00. Nothing has been booked.");
     expect(notices).toEqual([held.attention]);
   });
 
@@ -125,13 +128,13 @@ describe("the label price limit", () => {
 
   it("scales the limit with the number of boxes and honours an item's own limit", async () => {
     await db.update(products).set({ maxLabelCents: 5000 }).where(eq(products.sku, "LF-P-S"));
-    // Two mattresses at the default $120 each, plus 8 pillows = 2 cartons at $50 each: limit $340.
-    rateCents = 34000;
+    // Two mattresses at the default $100 each, plus 8 pillows = 2 cartons at $50 each: limit $300.
+    rateCents = 30000;
     const within = await newOrder("retail", "PO 4", [["LF-E-Q", 2], ["LF-P-S", 8]]);
     await runFulfilment(db, within, services(), TODAY);
     expect(log).toEqual(["book slow x4"]);
 
-    rateCents = 34001;
+    rateCents = 30001;
     const over = await newOrder("retail", "PO 5", [["LF-E-Q", 2], ["LF-P-S", 8]]);
     await runFulfilment(db, over, services(), TODAY);
     expect((await order(over)).status).toBe("attention");
@@ -192,7 +195,7 @@ describe("with nothing connected", () => {
 
     await completeStepManually(db, id, "label", { carrier: "Canpar", tracking: "D123", labelCostCents: 7250 });
     await runFulfilment(db, id, manual(), TODAY);
-    expect(await order(id)).toMatchObject({ tracking: "D123", shippingChargeCents: 9500 });
+    expect(await order(id)).toMatchObject({ tracking: "D123", shippingChargeCents: shippingCharge(7250, { shippingMarkupPercent: 30, shippingMarkupMinCents: 1500 }, id) });
     expect((await order(id)).attention).toContain("Email is not connected");
 
     await completeStepManually(db, id, "warehouse");
@@ -227,10 +230,24 @@ describe("cancelled and finished orders", () => {
 
 describe("shippingCharge", () => {
   const rule = { shippingMarkupPercent: 30, shippingMarkupMinCents: 1500 };
-  it("adds 30%, or $15 when that is more, and rounds up to a dollar", () => {
-    expect(shippingCharge(7000, rule)).toBe(9100);
-    expect(shippingCharge(4000, rule)).toBe(5500);
-    expect(shippingCharge(7250, rule)).toBe(9500);
-    expect(shippingCharge(2236, rule)).toBe(3800);
+
+  it("adds 30%, or $15 when that is more, then lands on uneven cents just above", () => {
+    expect(shippingCharge(7000, rule, 1)).toBe(9161);
+    expect(shippingCharge(4000, rule, 1)).toBe(5561);
+    // 30% of $72.50 is $94.25; order 2's cents (.98) already clear it.
+    expect(shippingCharge(7250, rule, 2)).toBe(9498);
+  });
+
+  it("never undercuts the marked-up amount, never looks round, and is stable per order", () => {
+    for (let orderId = 1; orderId <= 300; orderId++) {
+      for (const cost of [2236, 7012, 9999, 18050]) {
+        const charge = shippingCharge(cost, rule, orderId);
+        const target = Math.max(cost * 1.3, cost + 1500);
+        expect(charge).toBeGreaterThanOrEqual(target);
+        expect(charge - target).toBeLessThan(200);
+        expect(charge % 5).not.toBe(0);
+        expect(shippingCharge(cost, rule, orderId)).toBe(charge);
+      }
+    }
   });
 });
