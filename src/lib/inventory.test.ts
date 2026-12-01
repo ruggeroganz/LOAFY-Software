@@ -87,8 +87,8 @@ describe("orders", () => {
 
   it("reduces stock once, even if the same order is recorded twice", async () => {
     const resolve = await buildResolver(db);
-    expect(await recordOrder(db, order("PO 1"), resolve)).toBe(true);
-    expect(await recordOrder(db, order("PO 1"), resolve)).toBe(false);
+    expect(await recordOrder(db, order("PO 1"), resolve)).toEqual(expect.any(Number));
+    expect(await recordOrder(db, order("PO 1"), resolve)).toBeNull();
     expect(await stock("LF-L-Q-A")).toBe(6);
   });
 

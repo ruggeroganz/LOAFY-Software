@@ -80,7 +80,7 @@ export async function recordShipment(_: Result, form: FormData): Promise<Result>
     { channel, ref: ref || `Manual ${orderedOn} ${Date.now().toString(36)}`, customer: text(form, "customer"), orderedOn, lines, deductStock: true },
     resolve,
   );
-  if (!created) return fail(`An order with reference "${ref}" is already recorded.`);
+  if (created === null) return fail(`An order with reference "${ref}" is already recorded.`);
   revalidatePath("/", "layout");
   redirect("/orders");
 }

@@ -8,6 +8,13 @@
       "when": 1796136481446,
       "tag": "0000_daily_gwen_stacy",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1796138607496,
+      "tag": "0001_flowery_titanium_man",
+      "breakpoints": true
     }
   ]
 }

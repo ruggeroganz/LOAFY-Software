@@ -78,7 +78,7 @@ export async function importStartingData(db: Db, data: StartingData): Promise<Im
       },
       resolve,
     );
-    if (added) result.orders += 1;
+    if (added !== null) result.orders += 1;
     else result.skippedOrders += 1;
   }
   return result;

@@ -11,12 +11,34 @@ export const products = sqliteTable("products", {
   firmness: text(),
   /** Which purchase order this item rides on: "mattress", "pillow" or "other". */
   supplierGroup: text("supplier_group").notNull(),
-  /** Units per carton as the warehouse counts them (pillows ship 4 to a carton). */
+  /** Units per supplier carton; suggested orders round up to whole cartons. */
   packSize: integer("pack_size").notNull().default(1),
   unitCostCents: integer("unit_cost_cents"),
   /** False for samples, banners and discontinued items: never suggest a reorder. */
   reorder: integer({ mode: "boolean" }).notNull().default(true),
   sort: integer().notNull().default(0),
+  /** What retailers are invoiced per unit. */
+  wholesaleCents: integer("wholesale_cents"),
+  /** The shipping box, for label quotes. */
+  weightLb: integer("weight_lb"),
+  lengthIn: integer("length_in"),
+  widthIn: integer("width_in"),
+  heightIn: integer("height_in"),
+  /** Most a label for one box of this item may cost before a person must decide. Null = the default limit. */
+  maxLabelCents: integer("max_label_cents"),
+});
+
+export const retailers = sqliteTable("retailers", {
+  id: integer().primaryKey({ autoIncrement: true }),
+  name: text().notNull().unique(),
+  /** Addresses this retailer orders from, comma separated. Used to recognise their emails. */
+  emails: text().notNull().default(""),
+  /** Where invoices are sent. */
+  billingEmail: text("billing_email"),
+  termsDays: integer("terms_days").notNull().default(14),
+  squareCustomerId: text("square_customer_id"),
+  /** Default ship-to, as JSON (see Address in lib/orders). */
+  address: text(),
 });
 
 /**
@@ -43,8 +65,36 @@ export const orders = sqliteTable(
     orderedOn: text("ordered_on").notNull(),
     cancelled: integer({ mode: "boolean" }).notNull().default(false),
     createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+    /**
+     * pending: waiting for approval. standby: parked by the owner.
+     * attention: approved, but a step needs a decision. fulfilled: nothing left to do.
+     */
+    status: text().notNull().default("fulfilled"),
+    /** Why the order needs a decision, in plain words. */
+    attention: text(),
+    retailerId: integer("retailer_id").references(() => retailers.id),
+    /** Ship-to as JSON (see Address in lib/orders). */
+    shipTo: text("ship_to"),
+    /** The email or message the order was read from. */
+    source: text(),
+    // Each fulfilment step is "todo", "done" or "skipped".
+    labelStep: text("label_step").notNull().default("todo"),
+    warehouseStep: text("warehouse_step").notNull().default("todo"),
+    billingStep: text("billing_step").notNull().default("todo"),
+    carrier: text(),
+    tracking: text(),
+    trackingUrl: text("tracking_url"),
+    labelUrl: text("label_url"),
+    shipmentId: text("shipment_id"),
+    labelCostCents: integer("label_cost_cents"),
+    /** Shipping billed to the retailer: label cost plus markup. */
+    shippingChargeCents: integer("shipping_charge_cents"),
+    invoiceId: text("invoice_id"),
+    invoiceNumber: text("invoice_number"),
+    invoiceUrl: text("invoice_url"),
+    paidOn: text("paid_on"),
   },
-  (t) => [uniqueIndex("orders_channel_ref").on(t.channel, t.ref)],
+  (t) => [uniqueIndex("orders_channel_ref").on(t.channel, t.ref), index("orders_status").on(t.status)],
 );
 
 export const orderLines = sqliteTable(
@@ -93,6 +143,47 @@ export const inbound = sqliteTable("inbound", {
   eta: text(),
   note: text(),
   receivedOn: text("received_on"),
+  poId: integer("po_id").references(() => purchaseOrders.id),
+});
+
+/** An order placed with a supplier, usually sharing a container with a private-label customer. */
+export const purchaseOrders = sqliteTable("purchase_orders", {
+  id: integer().primaryKey({ autoIncrement: true }),
+  supplierGroup: text("supplier_group").notNull(),
+  title: text().notNull(),
+  /** draft: being planned. ordered: placed with the supplier. received: in the warehouse. */
+  status: text().notNull().default("draft"),
+  /** Units the private-label customer is putting in the same container. */
+  anchorCustomer: text("anchor_customer"),
+  anchorUnits: integer("anchor_units").notNull().default(0),
+  containerUnits: integer("container_units"),
+  eta: text(),
+  note: text(),
+  /** Planned lines while in draft, as JSON [{productId, qty}]. Becomes inbound rows when ordered. */
+  lines: text().notNull().default("[]"),
+  createdOn: text("created_on").notNull(),
+  orderedOn: text("ordered_on"),
+});
+
+/** Things the owner should see: new orders, rates over the limit, failed steps. */
+export const notices = sqliteTable("notices", {
+  id: integer().primaryKey({ autoIncrement: true }),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  title: text().notNull(),
+  body: text().notNull(),
+  orderId: integer("order_id").references(() => orders.id),
+});
+
+/** Browsers and phones that asked for push notifications. */
+export const pushSubscriptions = sqliteTable("push_subscriptions", {
+  endpoint: text().primaryKey(),
+  subscription: text().notNull(),
+});
+
+/** Inbox messages already turned into orders (or judged not to be orders). */
+export const inboxSeen = sqliteTable("inbox_seen", {
+  messageId: text("message_id").primaryKey(),
+  outcome: text().notNull(),
 });
 
 export const settings = sqliteTable("settings", {

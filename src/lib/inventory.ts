@@ -62,9 +62,34 @@ export type AppSettings = ForecastSettings & {
   /** Orders dated on or after this day reduce stock; earlier ones are sales history only. */
   trackingStart: string | null;
   shopifyLastSync: string | null;
+  /** Label price limit per box, for items without their own limit. */
+  defaultMaxLabelCents: number;
+  /** Shipping billed to retailers is the label cost plus this percentage... */
+  shippingMarkupPercent: number;
+  /** ...and never less than the label cost plus this amount. */
+  shippingMarkupMinCents: number;
+  taxPercent: number;
+  /** "draft" leaves new invoices in Square for a last look; "send" emails them to the retailer. */
+  invoiceMode: "draft" | "send";
+  warehouseEmail: string;
+  /** Text printed on invoices (payment instructions). */
+  invoiceNote: string;
+  /** Where labels ship from, as JSON (see Address in lib/orders). */
+  shipFrom: string;
 };
 
-const NUMERIC_KEYS = ["leadTimeDays", "targetCoverDays", "containerUnits", "orderNowShare", "growthRate"] as const;
+const NUMERIC_KEYS = [
+  "leadTimeDays",
+  "targetCoverDays",
+  "containerUnits",
+  "orderNowShare",
+  "growthRate",
+  "defaultMaxLabelCents",
+  "shippingMarkupPercent",
+  "shippingMarkupMinCents",
+  "taxPercent",
+] as const;
+const TEXT_KEYS = ["warehouseEmail", "invoiceNote", "shipFrom"] as const;
 
 export async function getSettings(db: Db): Promise<AppSettings> {
   const stored = new Map((await db.select().from(settings)).map((r) => [r.key, r.value]));
@@ -72,11 +97,20 @@ export async function getSettings(db: Db): Promise<AppSettings> {
     ...DEFAULT_SETTINGS,
     trackingStart: stored.get("trackingStart") ?? null,
     shopifyLastSync: stored.get("shopifyLastSync") ?? null,
+    defaultMaxLabelCents: 12000,
+    shippingMarkupPercent: 30,
+    shippingMarkupMinCents: 1500,
+    taxPercent: 5,
+    invoiceMode: stored.get("invoiceMode") === "send" ? "send" : "draft",
+    warehouseEmail: "",
+    invoiceNote: "",
+    shipFrom: "",
   };
   for (const key of NUMERIC_KEYS) {
     const value = Number(stored.get(key));
     if (stored.has(key) && Number.isFinite(value)) result[key] = value;
   }
+  for (const key of TEXT_KEYS) result[key] = stored.get(key) ?? "";
   return result;
 }
 
@@ -186,10 +220,15 @@ export type NewOrder = {
   lines: { title: string; qty: number }[];
   /** False for sales history that predates the opening stock count. */
   deductStock: boolean;
+  /** "pending" puts the order in the approval queue. Defaults to "fulfilled" (already handled). */
+  status?: "pending" | "fulfilled";
+  retailerId?: number | null;
+  shipTo?: string | null;
+  source?: string | null;
 };
 
-/** Stores an order once. Returns false when that channel + reference is already recorded. */
-export async function recordOrder(db: Db, order: NewOrder, resolve: (label: string) => Resolution): Promise<boolean> {
+/** Stores an order once. Returns its id, or null when that channel + reference is already recorded. */
+export async function recordOrder(db: Db, order: NewOrder, resolve: (label: string) => Resolution): Promise<number | null> {
   return db.transaction(async (tx) => {
     const [created] = await tx
       .insert(orders)
@@ -199,10 +238,14 @@ export async function recordOrder(db: Db, order: NewOrder, resolve: (label: stri
         customer: order.customer || null,
         orderedOn: order.orderedOn,
         cancelled: order.cancelled ?? false,
+        status: order.status ?? "fulfilled",
+        retailerId: order.retailerId ?? null,
+        shipTo: order.shipTo ?? null,
+        source: order.source ?? null,
       })
       .onConflictDoNothing()
       .returning({ id: orders.id });
-    if (!created) return false;
+    if (!created) return null;
 
     for (const line of order.lines) {
       if (!Number.isInteger(line.qty) || line.qty <= 0) continue;
@@ -228,7 +271,7 @@ export async function recordOrder(db: Db, order: NewOrder, resolve: (label: stri
         });
       }
     }
-    return true;
+    return created.id;
   });
 }
 
@@ -237,7 +280,7 @@ export async function cancelOrder(db: Db, orderId: number, today: string): Promi
   await db.transaction(async (tx) => {
     const [order] = await tx.select().from(orders).where(eq(orders.id, orderId));
     if (!order || order.cancelled) return;
-    await tx.update(orders).set({ cancelled: true }).where(eq(orders.id, orderId));
+    await tx.update(orders).set({ cancelled: true, status: "cancelled", attention: null }).where(eq(orders.id, orderId));
     const taken = await tx
       .select({ productId: movements.productId, total: sql<number>`sum(${movements.qty})` })
       .from(movements)
