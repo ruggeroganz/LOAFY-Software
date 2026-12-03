@@ -91,6 +91,13 @@ export function FulfilmentForm({ settings }: { settings: AppSettings }) {
           </select>
         </div>
         <div className="sm:col-span-2">
+          <label className="label" htmlFor="pickupMode">Courier pickup</label>
+          <select id="pickupMode" name="pickupMode" defaultValue={settings.pickupMode} className="input">
+            <option value="schedule">Ask the carrier to collect each shipment from the warehouse</option>
+            <option value="prescheduled">The warehouse already has a regular pickup: do not request one</option>
+          </select>
+        </div>
+        <div className="sm:col-span-2">
           <label className="label" htmlFor="invoiceNote">Payment instructions printed on invoices</label>
           <textarea id="invoiceNote" name="invoiceNote" rows={3} defaultValue={settings.invoiceNote} className="input" style={{ fontFamily: "inherit" }} />
         </div>

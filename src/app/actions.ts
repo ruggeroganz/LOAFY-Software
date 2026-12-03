@@ -18,7 +18,7 @@ import { notify } from "@/lib/notify";
 import { parseAddress } from "@/lib/orders";
 import { liveServices } from "@/lib/services";
 import { importStartingData, parseStartingData } from "@/lib/import";
-import { addMovement, buildResolver, cancelOrder, getOverview, mapTitle, receiveInbound, recordOrder, setSetting, stockByProduct } from "@/lib/inventory";
+import { addMovement, buildResolver, cancelOrder, getOverview, getSettings, mapTitle, receiveInbound, recordOrder, setSetting, stockByProduct } from "@/lib/inventory";
 import { applyStocktake, compareCounts, parseCountReport, type Comparison } from "@/lib/reconcile";
 import { shopifyConfigured, syncShopify } from "@/lib/shopify";
 
@@ -312,7 +312,7 @@ export async function approveOrder(form: FormData): Promise<void> {
   const id = wholeNumber(text(form, "id"));
   if (id === null) return;
   const db = getDb();
-  await runFulfilment(db, id, liveServices(db), localDate(), { acceptRate: text(form, "acceptRate") === "yes" });
+  await runFulfilment(db, id, liveServices(db, await getSettings(db)), localDate(), { acceptRate: text(form, "acceptRate") === "yes" });
   await stockChanged();
 }
 
@@ -334,7 +334,7 @@ export async function completeStep(form: FormData): Promise<void> {
     labelCostCents: dollars(text(form, "labelCost")) ?? undefined,
     invoiceNumber: text(form, "invoiceNumber"),
   });
-  await runFulfilment(db, id, liveServices(db), localDate());
+  await runFulfilment(db, id, liveServices(db, await getSettings(db)), localDate());
   await stockChanged();
 }
 
@@ -428,6 +428,7 @@ export async function saveFulfilmentSettings(_: Result, form: FormData): Promise
   await setSetting(db, "shippingMarkupMinCents", minimum);
   await setSetting(db, "taxPercent", tax);
   await setSetting(db, "invoiceMode", text(form, "invoiceMode") === "send" ? "send" : "draft");
+  await setSetting(db, "pickupMode", text(form, "pickupMode") === "prescheduled" ? "prescheduled" : "schedule");
   await setSetting(db, "warehouseEmail", text(form, "warehouseEmail"));
   await setSetting(db, "invoiceNote", text(form, "invoiceNote"));
   await setSetting(db, "shipFrom", from);

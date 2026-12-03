@@ -38,14 +38,14 @@ describe("Freightcom", () => {
       "POST /rate": [{ request_id: "r1" }],
       "GET /rate/r1": [{ status: { done: false } }, { status: { done: true }, rates: [{ service_id: "canpar.ground", carrier_name: "Canpar", service_name: "Ground", total: { value: "7012", currency: "CAD" }, transit_time_days: 3 }] }],
     });
-    const rates = await freightcom(0).quote(FROM, TO, BOX);
+    const rates = await freightcom("schedule", 0).quote(FROM, TO, BOX);
     expect(rates).toEqual([{ serviceId: "canpar.ground", carrier: "Canpar", service: "Ground", totalCents: 7012, transitDays: 3 }]);
     expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /rate", "GET /rate/r1", "GET /rate/r1"]);
     expect(calls[0].auth).toBe("key-123");
     expect(calls[0].body).toMatchObject({
       details: {
         origin: { name: "Acumen", address: { address_line_1: "1 Dock Rd", city: "Delta", region: "BC", country: "CA", postal_code: "V4G 1A1" }, residential: false },
-        destination: { name: "Sam Buyer", residential: true, phone_number: { number: "4035550100" } },
+        destination: { name: "Sam Buyer", residential: true, phone_number: { number: "4035550100" }, ready_at: { hour: 9, minute: 0 }, ready_until: { hour: 17, minute: 0 }, signature_requirement: "not-required" },
         packaging_type: "package",
         packaging_properties: { packages: [{ measurements: { weight: { unit: "lb", value: 95 }, cuboid: { unit: "in", l: 44, w: 17, h: 17 } } }] },
       },
@@ -54,20 +54,31 @@ describe("Freightcom", () => {
 
   it("books the chosen service once and returns the label and tracking", async () => {
     stub({
-      "GET /finance/payment-methods": [[{ id: "pm1" }]],
+      "GET /finance/payment-methods": [[{ id: "card1", type: "credit-card" }, { id: "pm1", type: "prepaid" }]],
       "POST /shipment": [{ id: "s1" }],
-      "GET /shipment/s1": [{ shipment: { id: "s1" } }, { shipment: { id: "s1", primary_tracking_number: "D420", tracking_url: "https://track/D420", labels: [{ format: "zpl", url: "https://l/z" }, { format: "pdf", url: "https://l/p.pdf" }] } }],
+      "GET /shipment/s1": [{ shipment: { id: "s1" } }, { shipment: { id: "s1", state: "waiting-for-transit", primary_tracking_number: "D420", tracking_url: "https://track/D420", rate: { total: { value: "7150", currency: "CAD" } }, labels: [{ format: "zpl", url: "https://l/z" }, { format: "pdf", url: "https://l/p.pdf" }] } }],
     });
     const rate = { serviceId: "canpar.ground", carrier: "Canpar", service: "Ground", totalCents: 7012, transitDays: 3 };
-    const booked = await freightcom(0).book(FROM, TO, BOX, rate, "LOAFY-42");
-    expect(booked).toEqual({ shipmentId: "s1", carrier: "Canpar Ground", tracking: "D420", trackingUrl: "https://track/D420", labelUrl: "https://l/p.pdf", costCents: 7012 });
+    const booked = await freightcom("schedule", 0).book(FROM, TO, BOX, rate, "LOAFY-42");
+    expect(booked).toEqual({ shipmentId: "s1", carrier: "Canpar Ground", tracking: "D420", trackingUrl: "https://track/D420", labelUrl: "https://l/p.pdf", costCents: 7150 });
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
-    expect(calls.find((c) => c.method === "POST")!.body).toMatchObject({ unique_id: "LOAFY-42", payment_method_id: "pm1", service_id: "canpar.ground" });
+    expect(calls.find((c) => c.method === "POST")!.body).toMatchObject({ unique_id: "LOAFY-42", payment_method_id: "pm1", service_id: "canpar.ground", pickup_details: { pre_scheduled_pickup: false, ready_at: { hour: 10, minute: 0 }, contact_name: "Dock" } });
+  });
+
+  it("requests no pickup when the warehouse has a standing one", async () => {
+    stub({ "GET /finance/payment-methods": [[{ id: "pm1", type: "net-terms" }]], "POST /shipment": [{ id: "s2" }], "GET /shipment/s2": [{ shipment: { id: "s2", primary_tracking_number: "D421", labels: [] } }] });
+    await freightcom("prescheduled", 0).book(FROM, TO, BOX, { serviceId: "x", carrier: "X", service: "Y", totalCents: 100, transitDays: null }, "LOAFY-43");
+    expect(calls.find((c) => c.method === "POST")!.body).toMatchObject({ pickup_details: { pre_scheduled_pickup: true } });
+  });
+
+  it("stops with an error when Freightcom reports the shipment failed", async () => {
+    stub({ "GET /finance/payment-methods": [[{ id: "pm1", type: "prepaid" }]], "POST /shipment": [{ id: "s3" }], "GET /shipment/s3": [{ shipment: { id: "s3", state: "exception" } }] });
+    await expect(freightcom("schedule", 0).book(FROM, TO, BOX, { serviceId: "x", carrier: "X", service: "Y", totalCents: 100, transitDays: null }, "LOAFY-44")).rejects.toThrow("could not book shipment s3 (state: exception)");
   });
 
   it("reports Freightcom's own error text when a request is refused", async () => {
     stub({});
-    await expect(freightcom(0).quote(FROM, TO, BOX)).rejects.toThrow("Freightcom POST /rate failed (HTTP 404): no such thing");
+    await expect(freightcom("schedule", 0).quote(FROM, TO, BOX)).rejects.toThrow("Freightcom POST /rate failed (HTTP 404): no such thing");
   });
 });
 

@@ -1,10 +1,7 @@
 /**
- * Freightcom label booking.
- *
- * Freightcom's own API documentation could not be reached while this was
- * written, so the request shapes below come from other companies' published
- * integrations. Check each call against the official docs and the sandbox
- * before trusting it with real labels.
+ * Freightcom label booking, written against their Customer API specification
+ * (version 2.11.0). Rates and bookings are asynchronous: the first call returns
+ * an id, and the result is polled for.
  */
 import type { Booked, Package, Rate, Services } from "../fulfil";
 import { localDate } from "../dates";
@@ -42,7 +39,8 @@ export function shipmentDetails(from: Address, to: Address, packages: Package[],
   const [year, month, day] = shipDate.split("-").map(Number);
   return {
     origin: party(from),
-    destination: { ...party(to), signature_requirement: "not-required" },
+    // The API requires delivery hours; these are ordinary business hours.
+    destination: { ...party(to), ready_at: { hour: 9, minute: 0 }, ready_until: { hour: 17, minute: 0 }, signature_requirement: "not-required" },
     expected_ship_date: { year, month, day },
     packaging_type: "package",
     packaging_properties: {
@@ -64,11 +62,38 @@ type RateResponse = {
   rates?: { service_id: string; carrier_name: string; service_name: string; total: { value: string }; transit_time_days?: number }[];
 };
 type ShipmentResponse = {
-  errors?: unknown;
-  shipment?: { id: string; primary_tracking_number?: string; tracking_url?: string; labels?: { format: string; size?: string; url: string }[] };
+  shipment?: {
+    id: string;
+    state?: string;
+    primary_tracking_number?: string;
+    tracking_url?: string;
+    labels?: { format: string; size?: string; url: string }[];
+    rate?: { total?: { value: string } };
+  };
 };
 
-export function freightcom(pollMs = POLL_MS): NonNullable<Services["carrier"]> {
+export type PickupMode = "schedule" | "prescheduled";
+
+/**
+ * How the carrier collects the parcel. "prescheduled" means the warehouse
+ * already has a standing pickup, so none is requested. "schedule" asks the
+ * carrier to come on the ship date during the warehouse's hours.
+ */
+export function pickupDetails(mode: PickupMode, from: Address, shipDate: string) {
+  if (mode === "prescheduled") return { pre_scheduled_pickup: true };
+  const [year, month, day] = shipDate.split("-").map(Number);
+  return {
+    pre_scheduled_pickup: false,
+    date: { year, month, day },
+    ready_at: { hour: 10, minute: 0 },
+    ready_until: { hour: 16, minute: 0 },
+    pickup_location: "Shipping dock",
+    contact_name: from.name,
+    contact_phone_number: { number: from.phone ?? "" },
+  };
+}
+
+export function freightcom(pickup: PickupMode = "schedule", pollMs = POLL_MS): NonNullable<Services["carrier"]> {
   return {
     async quote(from, to, packages): Promise<Rate[]> {
       const { request_id } = await call<{ request_id: string }>("POST", "/rate", { details: shipmentDetails(from, to, packages, localDate()) });
@@ -92,21 +117,26 @@ export function freightcom(pollMs = POLL_MS): NonNullable<Services["carrier"]> {
     async book(from, to, packages, rate, reference): Promise<Booked> {
       let paymentMethod = process.env.FREIGHTCOM_PAYMENT_METHOD_ID;
       if (!paymentMethod) {
-        const methods = await call<{ id: string }[]>("GET", "/finance/payment-methods");
-        paymentMethod = methods[0]?.id;
+        const methods = await call<{ id: string; type: string }[]>("GET", "/finance/payment-methods");
+        // With prepaid shipping switched on, cards are listed but cannot pay for a shipment.
+        paymentMethod = (methods.find((m) => m.type === "prepaid") ?? methods.find((m) => m.type === "net-terms") ?? methods[0])?.id;
         if (!paymentMethod) throw new Error("Freightcom has no payment method on file");
       }
       const { id } = await call<{ id: string }>("POST", "/shipment", {
-        // The reference doubles as the idempotency key, so a retry cannot buy a second label.
+        // Freightcom returns the existing shipment for a repeated unique_id, so a retry cannot buy a second label.
         unique_id: reference,
         payment_method_id: paymentMethod,
         service_id: rate.serviceId,
         details: shipmentDetails(from, to, packages, localDate()),
+        pickup_details: pickupDetails(pickup, from, localDate()),
       });
       for (let attempt = 0; attempt < POLL_TRIES; attempt++) {
         const result = await call<ShipmentResponse>("GET", `/shipment/${id}`);
         const shipment = result.shipment;
-        if (!result.errors && shipment?.primary_tracking_number) {
+        if (shipment?.state === "cancelled" || shipment?.state === "exception") {
+          throw new Error(`Freightcom could not book shipment ${id} (state: ${shipment.state}). Check Freightcom before retrying.`);
+        }
+        if (shipment?.primary_tracking_number) {
           const labels = shipment.labels ?? [];
           const label = labels.find((l) => l.format === "pdf") ?? labels[0];
           return {
@@ -115,7 +145,8 @@ export function freightcom(pollMs = POLL_MS): NonNullable<Services["carrier"]> {
             tracking: shipment.primary_tracking_number,
             trackingUrl: shipment.tracking_url ?? null,
             labelUrl: label?.url ?? null,
-            costCents: rate.totalCents,
+            // What Freightcom actually charged, if it reports it; otherwise the quoted rate.
+            costCents: shipment.rate?.total?.value ? Number(shipment.rate.total.value) : rate.totalCents,
           };
         }
         await sleep(pollMs);

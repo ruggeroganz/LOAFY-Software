@@ -76,6 +76,8 @@ export type AppSettings = ForecastSettings & {
   invoiceNote: string;
   /** Where labels ship from, as JSON (see Address in lib/orders). */
   shipFrom: string;
+  /** "schedule" asks the carrier to collect each shipment; "prescheduled" means the warehouse has a standing pickup. */
+  pickupMode: "schedule" | "prescheduled";
   /** An address retailers send orders to; anything sent there is read as a possible order. */
   ordersAddress: string;
   /** Import duty on each supplier's goods, as a percentage of purchase cost. */
@@ -114,6 +116,7 @@ export async function getSettings(db: Db): Promise<AppSettings> {
     shippingMarkupMinCents: 1500,
     taxPercent: 5,
     invoiceMode: stored.get("invoiceMode") === "send" ? "send" : "draft",
+    pickupMode: stored.get("pickupMode") === "prescheduled" ? "prescheduled" : "schedule",
     warehouseEmail: "",
     invoiceNote: "",
     shipFrom: "",

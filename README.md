@@ -62,7 +62,7 @@ None of the connectors in `src/lib/connect/` has been run against its live servi
 | Square: marking an invoice paid | **Unverified** that Square accepts an outside payment against an invoice this way |
 | Order reader and Ask (Claude) | Not run with live credentials |
 | Web push | Not delivered to a real device yet |
-| Freightcom | **Unverified.** The official API docs were unreachable when this was written; the request shapes come from third-party integrations. Check against the docs and sandbox first |
+| Freightcom | Request and response shapes checked against the official Customer API specification (2.11.0); not yet run end to end against the test API |
 
 ## Run it locally
 

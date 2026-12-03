@@ -6,13 +6,14 @@ import { recordExternalPayment, squareConfigured as squareReady } from "./connec
 import type { InboxHooks } from "./inbox";
 import { squareConfigured, squareInvoicer } from "./connect/square";
 import type { Services } from "./fulfil";
+import type { AppSettings } from "./inventory";
 import { notify } from "./notify";
 import { shopifyConfigured, shopifyStorefront } from "./shopify";
 
 /** The live connections fulfilment can use, built from whatever credentials are set. */
-export function liveServices(db: Db): Services {
+export function liveServices(db: Db, settings: Pick<AppSettings, "pickupMode">): Services {
   return {
-    carrier: freightcomConfigured() ? freightcom() : undefined,
+    carrier: freightcomConfigured() ? freightcom(settings.pickupMode) : undefined,
     mailer: microsoftConfigured() ? microsoftMailer : gmailConfigured() ? gmailMailer : undefined,
     invoicer: squareConfigured() ? squareInvoicer : undefined,
     storefront: shopifyConfigured() ? shopifyStorefront : undefined,
